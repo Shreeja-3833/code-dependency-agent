@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
+os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 
 @dataclass(frozen=True)

@@ -69,3 +69,13 @@ After committing changes inside a split repo, run `scripts/export_bundles.py` an
 Tabs: Overview (counts, projects, packages), Chunks (raw code, embedded text, stored vector, nearest
 neighbours), Vector space (PCA map of all embeddings), Search (Approach A's retrieval), Impact (graph
 dependents, covering tests, package consumers), Run ingest.
+
+## Approach A: RAG baseline
+
+```sh
+.venv/bin/python -m cda.rag_baseline "Rename OrderId to OrderNumber on OrderStockConfirmedIntegrationEvent"
+```
+
+Embeds the request, retrieves the top 12 chunks, and makes one LLM call that returns an `ImpactPlan`
+(`cda/schema.py`, shared with the agent): files to change, ordered workflow with package bumps,
+breakpoints with covering tests, assumptions. Runs are saved to `data/runs/`.

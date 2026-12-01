@@ -16,6 +16,7 @@ Usage:  .venv/bin/python scripts/split_eshop.py [--force]
 """
 from __future__ import annotations
 
+import base64
 import os
 import re
 import shutil
@@ -248,6 +249,24 @@ def contracts_csproj(service: str) -> str:
 CONTRACTS_GLOBAL_USINGS = "global using System.Text.Json.Serialization;\nglobal using eShop.EventBus.Events;\n"
 
 
+# A valid 1x1 lossless WebP (34 bytes).
+PLACEHOLDER_WEBP = base64.b64decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+
+
+def shrink_product_pictures(pics: Path) -> None:
+    """Replace the 101 product photos (~3 MB) with one tiny placeholder.
+
+    The photos play no part in impact analysis, but every product keeps a picture file because the
+    functional tests fetch /items/{id}/pic and check it is served as image/webp. Identical files are
+    stored once by git, so the bundle shrinks to almost nothing.
+    """
+    pictures = sorted(pics.iterdir())
+    if not pictures or any(p.suffix != ".webp" for p in pictures):
+        sys.exit(f"{pics}: expected only .webp product pictures")
+    for p in pictures:
+        p.write_bytes(PLACEHOLDER_WEBP)
+
+
 def build_catalog_repo() -> Path:
     repo = REPOS / "catalog"
     scaffold_repo(repo, CATALOG_README, platform_versions() | {"eShop.Ordering.Contracts": CONTRACTS_VERSION})
@@ -256,6 +275,7 @@ def build_catalog_repo() -> Path:
     for f in ["ActivityExtensions.cs", "MigrateDbContextExtensions.cs"]:
         shutil.copy2(UPSTREAM / "src" / "Shared" / f, repo / "src" / "Shared" / f)
     copy_tree(UPSTREAM / "tests" / "Catalog.FunctionalTests", repo / "tests" / "Catalog.FunctionalTests")
+    shrink_product_pictures(repo / "src" / "Catalog.API" / "Pics")
 
     # Catalog.Contracts: the events Catalog publishes.
     contracts = repo / "src" / "Catalog.Contracts"

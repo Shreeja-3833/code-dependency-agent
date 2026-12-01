@@ -12,7 +12,7 @@ ServiceDefaults) is packed once as fixed eShop.* 1.0.0 packages, like third-part
 Everything under data/repos, data/feed and data/build is rebuilt from scratch from
 data/upstream/eShop at UPSTREAM_SHA, so the split is reproducible.
 
-Usage:  .venv/bin/python scripts/split_eshop.py
+Usage:  .venv/bin/python scripts/split_eshop.py [--force]
 """
 from __future__ import annotations
 
@@ -129,6 +129,9 @@ NUGET_CONFIG = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
+GITIGNORE_EXTRA = "\n# Written by Aspire each time the functional tests run\ntests/**/aspire.config.json\n"
+
+
 def package_versions_block(versions: dict[str, str]) -> str:
     lines = "".join(f'    <PackageVersion Include="{k}" Version="{v}" />\n' for k, v in versions.items())
     return f"  <!-- eShop packages from the local feed -->\n  <ItemGroup>\n{lines}  </ItemGroup>\n"
@@ -143,6 +146,8 @@ def scaffold_repo(repo: Path, readme: str, eshop_versions: dict[str, str], with_
     if with_tests:
         (repo / "tests").mkdir()
         shutil.copy2(UPSTREAM / "tests" / "Directory.Build.props", repo / "tests" / "Directory.Build.props")
+    with open(repo / ".gitignore", "a") as gitignore:
+        gitignore.write(GITIGNORE_EXTRA)
     (repo / "nuget.config").write_text(NUGET_CONFIG)
     props = (UPSTREAM / "Directory.Packages.props").read_text(encoding="utf-8-sig")
     props = props.replace("</Project>", package_versions_block(eshop_versions) + "</Project>", 1)
@@ -372,6 +377,9 @@ def build_contracts_repo() -> Path:
 
 
 def main() -> None:
+    if REPOS.exists() and "--force" not in sys.argv:
+        sys.exit("data/repos already exists. Re-running the split deletes the repos and their git history; "
+                 "pass --force if that is what you want (to restore from fixtures, use scripts/bootstrap.py).")
     ensure_upstream()
     reset_outputs()
     build_platform_packages()

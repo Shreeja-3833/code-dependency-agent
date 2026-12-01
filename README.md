@@ -22,3 +22,24 @@ cp .env.example .env   # then add OPENAI_API_KEY
 ```
 
 Also needed: .NET SDK (for Roslyn ingestion and building eShop) and Docker (sandbox).
+
+## The eShop repos
+
+`data/repos/` holds three separate git repos split from [dotnet/eShop](https://github.com/dotnet/eShop),
+wired together only through NuGet packages in a local feed (`data/feed/`, standing in for a company NuGet server):
+
+| Repo | Publishes | Consumes |
+| --- | --- | --- |
+| `catalog` | `eShop.Catalog.Contracts` | `eShop.Ordering.Contracts` |
+| `ordering` | `eShop.Ordering.Contracts` | `eShop.Catalog.Contracts` |
+| `contracts` | — | both; tests them together |
+
+They travel inside this repo as git bundles (`fixtures/repos/*.bundle`, one file per repo with full history)
+plus a snapshot of the feed (`fixtures/feed/`). To recreate them (Docker must be running for `--test`):
+
+```sh
+.venv/bin/python scripts/bootstrap.py --test
+```
+
+After committing changes inside a split repo, run `scripts/export_bundles.py` and commit `fixtures/`.
+`scripts/split_eshop.py` rebuilds everything from upstream eShop from scratch (only needed to redo the split).

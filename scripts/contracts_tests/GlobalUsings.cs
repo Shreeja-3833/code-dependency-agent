@@ -1,0 +1,10 @@
+global using System;
+global using System.Collections.Generic;
+global using System.IO;
+global using System.Linq;
+global using System.Reflection;
+global using System.Text.Json;
+global using eShop.Catalog.Contracts.IntegrationEvents;
+global using eShop.EventBus.Events;
+global using eShop.Ordering.Contracts.IntegrationEvents;
+global using Xunit;

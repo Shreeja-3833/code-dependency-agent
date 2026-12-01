@@ -1,0 +1,7 @@
+# Python 3.12
+pydantic-ai-slim[openai]==2.77.0
+openai==3.61.0
+chromadb==1.5.9
+networkx==3.7
+python-dotenv==1.2.4
+pytest==9.2.0

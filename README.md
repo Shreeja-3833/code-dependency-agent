@@ -43,3 +43,19 @@ plus a snapshot of the feed (`fixtures/feed/`). To recreate them (Docker must be
 
 After committing changes inside a split repo, run `scripts/export_bundles.py` and commit `fixtures/`.
 `scripts/split_eshop.py` rebuilds everything from upstream eShop from scratch (only needed to redo the split).
+
+## Ingestion
+
+```sh
+.venv/bin/python -m cda.ingest            # extract with Roslyn, build the graph, embed changed chunks
+.venv/bin/python -m cda.vector_index "orders should record a cancellation reason"
+.venv/bin/python -m pytest tests
+```
+
+- `ingestion/CodeGraph` (C#, Roslyn) loads every repo's solution and writes `data/index/codegraph.json`:
+  projects and the eShop packages they publish/consume, symbols, reference edges (calls, accesses, creates,
+  uses_type, inherits, implements, overrides, subscribes), HTTP endpoints, the URLs tests call, and
+  class/method code chunks. Symbol ids are `<assembly>|<doc comment id>`, identical for source and
+  NuGet-package symbols, so edges cross repos.
+- `cda/graph.py` loads it into NetworkX: `dependents()` (what breaks), `covering_tests()`, `consumers_of()`.
+- `cda/vector_index.py` embeds chunks into Chroma (`data/index/chroma`) and searches them.

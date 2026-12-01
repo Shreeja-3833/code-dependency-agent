@@ -59,3 +59,13 @@ After committing changes inside a split repo, run `scripts/export_bundles.py` an
   NuGet-package symbols, so edges cross repos.
 - `cda/graph.py` loads it into NetworkX: `dependents()` (what breaks), `covering_tests()`, `consumers_of()`.
 - `cda/vector_index.py` embeds chunks into Chroma (`data/index/chroma`) and searches them.
+
+## Inspecting ingestion
+
+```sh
+.venv/bin/python -m cda.ui     # http://127.0.0.1:8765 (localhost only)
+```
+
+Tabs: Overview (counts, projects, packages), Chunks (raw code, embedded text, stored vector, nearest
+neighbours), Vector space (PCA map of all embeddings), Search (Approach A's retrieval), Impact (graph
+dependents, covering tests, package consumers), Run ingest.

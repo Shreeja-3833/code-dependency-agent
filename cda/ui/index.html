@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ingestion Inspector</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --quiet: #6b6b66; --rule: #e3e2dd;
+    --accent: #2f6fdb; --accent-soft: #e6eefc; --good: #2e7d4f; --warn: #b26a00;
+    --catalog: #2f6fdb; --ordering: #c2571a; --contracts: #2e8b57;
+    --code-bg: #f2f1ed; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --quiet: #a3a29b; --rule: #34332f;
+      --accent: #7aa7ff; --accent-soft: #23314d; --good: #6fcf97; --warn: #f2b45c;
+      --catalog: #7aa7ff; --ordering: #f0915a; --contracts: #6fcf97; --code-bg: #262624;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 16px 24px 0; border-bottom: 1px solid var(--rule); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header h1 { margin: 0 0 4px; font-size: 18px; }
+  header p { margin: 0 0 12px; color: var(--quiet); font-size: 13px; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  nav button { border: 0; background: none; color: var(--quiet); padding: 8px 12px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
+  nav button.on { color: var(--ink); border-color: var(--accent); font-weight: 600; }
+  main { padding: 20px 24px 48px; max-width: 1400px; margin: 0 auto; }
+  section { display: none; } section.on { display: block; }
+  .help { color: var(--quiet); margin: 0 0 16px; max-width: 900px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; }
+  .card b { display: block; font-size: 22px; } .card span { color: var(--quiet); font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+  @media (max-width: 900px) { .grid2, .split { grid-template-columns: 1fr !important; } }
+  .panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 14px; overflow: auto; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--quiet); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .split { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .list { max-height: 72vh; overflow: auto; padding: 0; }
+  .item { padding: 8px 12px; border-bottom: 1px solid var(--rule); cursor: pointer; }
+  .item:hover { background: var(--accent-soft); } .item.sel { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+  .item .sym { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  .item .meta { color: var(--quiet); font-size: 12px; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  input, select, button.act { font: inherit; padding: 6px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); }
+  input[type=text] { min-width: 220px; flex: 1; }
+  button.act { cursor: pointer; background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.act.secondary { background: var(--panel); color: var(--ink); border-color: var(--rule); }
+  button.act:disabled { opacity: .5; cursor: wait; }
+  pre { background: var(--code-bg); padding: 12px; border-radius: 6px; overflow: auto; font: 12.5px/1.5 var(--mono); margin: 0; max-height: 60vh; white-space: pre; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11.5px; border: 1px solid var(--rule); color: var(--quiet); margin-right: 4px; }
+  .tag.repo-catalog { color: var(--catalog); border-color: var(--catalog); }
+  .tag.repo-ordering { color: var(--ordering); border-color: var(--ordering); }
+  .tag.repo-contracts { color: var(--contracts); border-color: var(--contracts); }
+  .tag.ok { color: var(--good); border-color: var(--good); } .tag.no { color: var(--warn); border-color: var(--warn); }
+  .kv { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; font-size: 13px; margin-bottom: 12px; }
+  .kv div:nth-child(odd) { color: var(--quiet); }
+  .kv code, td code { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  .bars { display: flex; align-items: center; gap: 2px; height: 60px; margin: 6px 0 4px; }
+  .bars i { flex: 1; background: var(--accent); min-width: 3px; }
+  .sub { color: var(--quiet); font-size: 12px; }
+  .score { display: inline-block; width: 60px; height: 6px; background: var(--rule); border-radius: 3px; vertical-align: middle; margin-right: 6px; }
+  .score i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  details { margin-top: 6px; } summary { cursor: pointer; color: var(--accent); font-size: 12.5px; }
+  .err { color: var(--warn); }
+  #scatter { width: 100%; height: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; }
+  #tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; font-size: 12px; display: none; z-index: 10; max-width: 420px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--quiet); margin: 8px 0; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .path { font-family: var(--mono); font-size: 11.5px; color: var(--quiet); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ingestion Inspector</h1>
+  <p>What <code>python -m cda.ingest</code> produced: Roslyn chunks, the Chroma vector index, and impact queries on the dependency graph.</p>
+  <nav id="tabs">
+    <button data-tab="overview" class="on">Overview</button>
+    <button data-tab="chunks">Chunks</button>
+    <button data-tab="space">Vector space</button>
+    <button data-tab="search">Search</button>
+    <button data-tab="impact">Impact</button>
+    <button data-tab="ingest">Run ingest</button>
+  </nav>
+</header>
+<main>
+  <section id="overview" class="on"><p class="help">Loading…</p></section>
+
+  <section id="chunks">
+    <p class="help">Each chunk is one unit stored in the vector index. Small classes are stored whole; large classes are stored as an <b>outline</b> (signatures, bodies replaced by <code>/* ... */</code>) plus one chunk per method. Select a chunk to see the raw code, the exact text that was embedded (code plus a context header), its stored vector, and its nearest neighbours in the index.</p>
+    <div class="split">
+      <div>
+        <div class="filters">
+          <input type="text" id="cf-q" placeholder="filter by symbol or file">
+          <select id="cf-repo"><option value="">all repos</option></select>
+          <select id="cf-kind"><option value="">all kinds</option><option value="type">type</option><option value="outline">type (outline)</option><option value="method">method</option></select>
+        </div>
+        <div class="sub" id="cf-count"></div>
+        <div class="panel list" id="chunk-list"></div>
+      </div>
+      <div class="panel" id="chunk-detail"><p class="help">Select a chunk on the left.</p></div>
+    </div>
+  </section>
+
+  <section id="space">
+    <p class="help">Every stored vector has 1,536 numbers. This plot squeezes them to 2 dimensions with PCA, so distances are only approximate, but chunks about similar things sit near each other. Colour is the repo; a filled dot is a whole type, a ring is an outline, a small square is a method. Hover for the symbol, click to open the chunk.</p>
+    <div class="legend" id="legend"></div>
+    <svg id="scatter" viewBox="0 0 960 600" role="img" aria-label="PCA projection of chunk embeddings"></svg>
+    <p class="sub" id="space-note"></p>
+  </section>
+
+  <section id="search">
+    <p class="help">This is Approach A's retrieval step: the query is embedded with the same model, and Chroma returns the chunks with the highest cosine similarity. Each search makes one embedding call to OpenAI.</p>
+    <div class="filters">
+      <input type="text" id="sq" placeholder="e.g. orders should record a cancellation reason when cancelled">
+      <select id="srepo"><option value="">all repos</option></select>
+      <select id="sk"><option>5</option><option selected>8</option><option>15</option></select>
+      <button class="act" id="sgo">Search</button>
+    </div>
+    <div id="sresults"></div>
+  </section>
+
+  <section id="impact">
+    <p class="help">This is what the graph adds on top of retrieval. Find a symbol, then see everything that depends on it (depth 1 = references it directly), the path that explains each hit, which tests reach it (by calls or through HTTP endpoints), and which projects consume its NuGet package.</p>
+    <div class="filters">
+      <input type="text" id="iq" placeholder="symbol name, e.g. OrderStockConfirmedIntegrationEvent.OrderId">
+      <button class="act" id="igo">Find</button>
+      <label class="sub"><input type="checkbox" id="icontainer" checked> include users of the containing type (member_of)</label>
+    </div>
+    <div class="split">
+      <div class="panel list" id="imatches"><p class="help" style="padding:12px">Matches appear here.</p></div>
+      <div class="panel" id="iresult"><p class="help">Pick a symbol.</p></div>
+    </div>
+  </section>
+
+  <section id="ingest">
+    <p class="help">Runs the same pipeline as the terminal: Roslyn extraction over <code>data/repos</code>, graph build, then embedding of new or changed chunks only (unchanged chunks cost nothing). Takes about 20 seconds; the other tabs reload afterwards.</p>
+    <div class="filters">
+      <button class="act" id="run-full">Run ingest (extract + graph + embed)</button>
+      <button class="act secondary" id="run-noembed">Extract + graph only</button>
+    </div>
+    <pre id="ingest-log" style="max-height:70vh">No run yet.</pre>
+  </section>
+</main>
+<div id="tip"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const repoTag = r => `<span class="tag repo-${esc(r)}">${esc(r)}</span>`;
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const body = await res.json();
+  if (!res.ok || body.error) throw new Error(body.error || res.statusText);
+  return body;
+}
+const loaded = {};
+
+// ---------------------------------------------------------------- tabs
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(name) {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll("main section").forEach(s => s.classList.toggle("on", s.id === name));
+  if (!loaded[name]) { loaded[name] = true; ({overview: loadOverview, chunks: loadChunks, space: loadSpace})[name]?.(); }
+}
+
+// ---------------------------------------------------------------- overview
+async function loadOverview() {
+  const el = $("#overview");
+  try {
+    const s = await api("/api/summary");
+    const g = s.graph, ix = s.index;
+    const repos = s.repos.map(r => r.name);
+    for (const sel of ["#cf-repo", "#srepo"]) $(sel).innerHTML = `<option value="">all repos</option>` + repos.map(r => `<option>${esc(r)}</option>`).join("");
+    el.innerHTML = `
+      <p class="help">Ingested ${esc(new Date(s.generated_at).toLocaleString())} from ${repos.map(repoTag).join("")}.</p>
+      <div class="cards">
+        <div class="card"><b>${s.projects.length}</b><span>projects</span></div>
+        <div class="card"><b>${g.symbols}</b><span>symbols</span></div>
+        <div class="card"><b>${Object.values(g.edges).reduce((a, b) => a + b, 0)}</b><span>graph edges</span></div>
+        <div class="card"><b>${g.endpoints}</b><span>HTTP endpoints</span></div>
+        <div class="card"><b>${g.test_http_calls - g.unmatched_test_http_calls}/${g.test_http_calls}</b><span>test URLs matched</span></div>
+        <div class="card"><b>${s.chunk_total}</b><span>chunks</span></div>
+        <div class="card"><b>${ix.error ? "–" : ix.count}</b><span>vectors in Chroma</span></div>
+      </div>
+      <div class="grid2">
+        <div class="panel"><h2>Vector index</h2>${ix.error ? `<p class="err">${esc(ix.error)}</p>` : `
+          <div class="kv"><div>Location</div><div><code>${esc(ix.path)}</code></div>
+          <div>Vectors</div><div>${ix.count}</div><div>Dimensions</div><div>${ix.dimensions}</div>
+          <div>Distance</div><div>${esc(ix.metric)} (score shown = 1 − distance)</div>
+          <div>Embedding model</div><div><code>${esc(ix.embedding_model)}</code></div></div>`}
+          <h2>Chunks by repo and kind</h2>
+          <table><tr><th>Repo</th><th>Kind</th><th class="num">Chunks</th></tr>
+          ${s.chunks_by.map(c => `<tr><td>${repoTag(c.repo)}</td><td>${esc(c.kind)}</td><td class="num">${c.count}</td></tr>`).join("")}</table>
+        </div>
+        <div class="panel"><h2>Graph edges by kind</h2>
+          <table><tr><th>Kind</th><th class="num">Edges</th></tr>
+          ${Object.entries(g.edges).map(([k, v]) => `<tr><td><code>${esc(k)}</code></td><td class="num">${v}</td></tr>`).join("")}</table>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:20px"><h2>Projects and packages</h2>
+        <table><tr><th>Repo</th><th>Project</th><th>Test</th><th>Publishes</th><th>Consumes (eShop packages)</th><th class="num">Errors</th></tr>
+        ${s.projects.map(p => `<tr><td>${repoTag(p.repo)}</td><td><code>${esc(p.assembly)}</code></td><td>${p.is_test ? "yes" : ""}</td>
+          <td>${p.package_id ? `<code>${esc(p.package_id)} ${esc(p.package_version)}</code>` : ""}</td>
+          <td>${p.package_refs.map(r => `<code>${esc(r.id)}@${esc(r.version)}</code>`).join("<br>")}</td>
+          <td class="num">${p.compile_errors}</td></tr>`).join("")}</table>
+      </div>`;
+  } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- chunks
+let chunks = [], selected = null;
+async function loadChunks() {
+  try { chunks = await api("/api/chunks"); renderChunkList(); }
+  catch (e) { $("#chunk-list").innerHTML = `<p class="err" style="padding:12px">${esc(e.message)}</p>`; }
+}
+["#cf-q", "#cf-repo", "#cf-kind"].forEach(s => $(s).addEventListener("input", renderChunkList));
+function renderChunkList() {
+  const q = $("#cf-q").value.toLowerCase(), repo = $("#cf-repo").value, kind = $("#cf-kind").value;
+  const rows = chunks.filter(c => (!repo || c.repo === repo)
+    && (!kind || (kind === "outline" ? c.skeleton : c.kind === kind && !c.skeleton))
+    && (!q || c.symbol.toLowerCase().includes(q) || c.file.toLowerCase().includes(q)));
+  $("#cf-count").textContent = `${rows.length} of ${chunks.length} chunks`;
+  $("#chunk-list").innerHTML = rows.map(c => `<div class="item ${c.id === selected ? "sel" : ""}" data-id="${esc(c.id)}">
+      <div class="sym">${esc(c.symbol)}</div>
+      <div class="meta">${repoTag(c.repo)}${c.skeleton ? "outline" : esc(c.kind)} · ${esc(c.file)}:${c.start_line}–${c.end_line} · ${c.chars} chars
+      ${c.embedded ? "" : `<span class="tag no">not embedded</span>`}</div></div>`).join("");
+  document.querySelectorAll("#chunk-list .item").forEach(i => i.onclick = () => openChunk(i.dataset.id));
+}
+async function openChunk(id) {
+  if (!chunks.length) await loadChunks();
+  loaded.chunks = true; showTab("chunks"); selected = id; renderChunkList();
+  const el = $("#chunk-detail"); el.innerHTML = `<p class="help">Loading…</p>`;
+  try {
+    const d = await api("/api/chunk?id=" + encodeURIComponent(id));
+    const c = d.chunk, v = d.vector;
+    const maxAbs = v ? Math.max(...v.first.map(Math.abs)) : 1;
+    el.innerHTML = `
+      <h2>${esc(d.symbol.display || c.symbol)}</h2>
+      <div class="kv">
+        <div>Chunk id</div><div><code>${esc(c.id)}</code></div>
+        <div>Repo / project</div><div>${repoTag(c.repo)}<code>${esc(c.assembly)}</code></div>
+        <div>File</div><div><code>${esc(c.file)}</code> lines ${c.start_line}–${c.end_line}</div>
+        <div>Chunk kind</div><div>${c.skeleton ? "type outline (method bodies are separate chunks)" : esc(c.kind)}</div>
+        <div>Symbol kind</div><div>${esc(d.symbol.kind)}</div>
+      </div>
+      <h2>Raw code (from Roslyn)</h2><pre>${esc(c.text)}</pre>
+      <details><summary>Text actually sent to the embedding model (header + code)</summary><pre>${esc(d.embedding_text)}</pre></details>
+      <h2 style="margin-top:16px">Stored vector</h2>
+      ${v ? `<div class="kv"><div>Dimensions</div><div>${v.dimensions}</div><div>Length (norm)</div><div>${v.norm} (OpenAI vectors are normalised to 1)</div>
+        <div>Content hash</div><div><code>${esc(v.metadata.hash.slice(0, 16))}…</code> (re-embedded only when this changes)</div></div>
+        <div class="sub">First 32 of ${v.dimensions} values</div>
+        <div class="bars">${v.first.map(x => `<i title="${x}" style="height:${Math.max(2, Math.abs(x) / maxAbs * 60)}px;opacity:${x < 0 ? .45 : 1}"></i>`).join("")}</div>
+        <div class="sub">Bar height = magnitude; faded bars are negative. On their own the numbers mean nothing; only distances between vectors do.</div>
+        <h2 style="margin-top:16px">Nearest neighbours in the index</h2>
+        <table><tr><th>Score</th><th>Symbol</th><th>Repo</th><th>File</th></tr>
+        ${d.neighbors.map(n => `<tr class="nb" data-id="${esc(n.id)}" style="cursor:pointer"><td><span class="score"><i style="width:${n.score * 100}%"></i></span>${n.score}</td>
+          <td><code>${esc(n.symbol)}</code></td><td>${repoTag(n.repo)}</td><td><code>${esc(n.file)}</code></td></tr>`).join("")}</table>`
+        : `<p class="err">Not in the vector index yet: run ingest with embedding.</p>`}`;
+    el.querySelectorAll("tr.nb").forEach(r => r.onclick = () => openChunk(r.dataset.id));
+  } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- vector space
+async function loadSpace() {
+  const svg = $("#scatter");
+  try {
+    const p = await api("/api/projection");
+    if (!p.points.length) { $("#space-note").textContent = "The index is empty: run ingest with embedding."; return; }
+    const W = 960, H = 600, pad = 36;
+    const xs = p.points.map(d => d.x), ys = p.points.map(d => d.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const X = x => pad + (x - x0) / (x1 - x0) * (W - 2 * pad), Y = y => H - pad - (y - y0) / (y1 - y0) * (H - 2 * pad);
+    const col = r => getComputedStyle(document.documentElement).getPropertyValue("--" + r).trim() || "#888";
+    svg.innerHTML = p.points.map((d, i) => {
+      const c = col(d.repo), x = X(d.x), y = Y(d.y);
+      return d.kind === "method"
+        ? `<rect data-i="${i}" x="${x - 3}" y="${y - 3}" width="6" height="6" fill="${c}" fill-opacity=".75"/>`
+        : `<circle data-i="${i}" cx="${x}" cy="${y}" r="5.5" fill="${d.skeleton ? "none" : c}" fill-opacity=".8" stroke="${c}" stroke-width="1.5"/>`;
+    }).join("");
+    const repos = [...new Set(p.points.map(d => d.repo))];
+    $("#legend").innerHTML = repos.map(r => `<span><i class="dot" style="background:${col(r)}"></i>${esc(r)}</span>`).join("")
+      + `<span>● whole type</span><span>○ type outline</span><span>■ method</span>`;
+    $("#space-note").textContent = `${p.points.length} vectors. The two PCA axes keep ${(p.explained[0] * 100).toFixed(1)}% and ${(p.explained[1] * 100).toFixed(1)}% of the variance, so treat positions as a rough map.`;
+    const tip = $("#tip");
+    svg.onmousemove = e => {
+      const i = e.target.dataset?.i; if (i === undefined) { tip.style.display = "none"; return; }
+      const d = p.points[i];
+      tip.innerHTML = `<b>${esc(d.symbol)}</b><br>${esc(d.repo)} · ${esc(d.file)}`;
+      tip.style.display = "block"; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px";
+    };
+    svg.onmouseleave = () => tip.style.display = "none";
+    svg.onclick = e => { const i = e.target.dataset?.i; if (i !== undefined) { tip.style.display = "none"; openChunk(p.points[i].id); } };
+  } catch (e) { $("#space-note").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+// ---------------------------------------------------------------- search
+$("#sgo").onclick = runSearch; $("#sq").onkeydown = e => e.key === "Enter" && runSearch();
+async function runSearch() {
+  const q = $("#sq").value.trim(); if (!q) return;
+  const out = $("#sresults"); out.innerHTML = `<p class="help">Embedding the query and searching…</p>`;
+  try {
+    const hits = await api(`/api/search?q=${encodeURIComponent(q)}&k=${$("#sk").value}&repo=${encodeURIComponent($("#srepo").value)}`);
+    out.innerHTML = `<div class="panel"><table><tr><th>#</th><th>Score</th><th>Symbol</th><th>Where</th></tr>
+      ${hits.map((h, i) => `<tr><td>${i + 1}</td><td style="white-space:nowrap"><span class="score"><i style="width:${Math.max(0, h.score) * 100}%"></i></span>${h.score}</td>
+        <td><code>${esc(h.symbol)}</code><details><summary>show embedded text</summary><pre>${esc(h.text)}</pre></details></td>
+        <td>${repoTag(h.repo)}<code>${esc(h.file)}</code>:${h.start_line}–${h.end_line}<br><a href="#" class="open" data-id="${esc(h.id)}">open chunk</a></td></tr>`).join("")}
+      </table></div>`;
+    out.querySelectorAll("a.open").forEach(a => a.onclick = e => { e.preventDefault(); openChunk(a.dataset.id); });
+  } catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- impact
+$("#igo").onclick = runFind; $("#iq").onkeydown = e => e.key === "Enter" && runFind();
+$("#icontainer").onchange = () => currentImpact && runImpact(currentImpact);
+let currentImpact = null;
+async function runFind() {
+  const q = $("#iq").value.trim(); if (!q) return;
+  const el = $("#imatches");
+  try {
+    const m = await api("/api/find?q=" + encodeURIComponent(q));
+    el.innerHTML = m.length ? m.map(s => `<div class="item" data-id="${esc(s.id)}"><div class="sym">${esc(s.short)}</div>
+      <div class="meta">${repoTag(s.repo)}${esc(s.kind)}</div></div>`).join("") : `<p class="help" style="padding:12px">No symbol matches.</p>`;
+    el.querySelectorAll(".item").forEach(i => i.onclick = () => {
+      el.querySelectorAll(".item").forEach(x => x.classList.toggle("sel", x === i)); runImpact(i.dataset.id);
+    });
+  } catch (e) { el.innerHTML = `<p class="err" style="padding:12px">${esc(e.message)}</p>`; }
+}
+async function runImpact(id) {
+  currentImpact = id;
+  const el = $("#iresult"); el.innerHTML = `<p class="help">Walking the graph…</p>`;
+  try {
+    const r = await api(`/api/impact?id=${encodeURIComponent(id)}&container=${$("#icontainer").checked ? 1 : 0}`);
+    const rows = list => list.map(h => `<tr><td class="num">${h.depth}</td><td>${repoTag(h.repo)}</td><td><code>${esc(h.kind)}</code></td>
+      <td><code>${esc(h.short)}</code>${h.is_test ? ` <span class="tag ok">test</span>` : ""}${h.node_type === "endpoint" ? ` <span class="tag">endpoint</span>` : ""}
+      <div class="path">${h.path.map(esc).join(" ← ")}</div></td></tr>`).join("");
+    el.innerHTML = `<h2>${esc(r.symbol.display)}</h2>
+      <div class="kv"><div>Repo</div><div>${repoTag(r.symbol.repo)}</div>
+      <div>Ships in package</div><div>${r.symbol.package ? `<code>${esc(r.symbol.package)}</code>` : "not packaged (internal to its repo)"}</div>
+      ${r.consumers.length ? `<div>Package consumers</div><div>${r.consumers.map(c => `${repoTag(c.repo)}<code>${esc(c.project)}@${esc(c.version)}</code>`).join("<br>")}</div>` : ""}
+      <div>Dependents</div><div>${r.dependents.length} (${r.tests.length} tests)</div></div>
+      <h2>Tests that reach it</h2>${r.tests.length ? `<table><tr><th class="num">Depth</th><th>Repo</th><th>Via</th><th>Test and path</th></tr>${rows(r.tests)}</table>` : `<p class="sub">No test reaches this symbol statically.</p>`}
+      <h2 style="margin-top:16px">All dependents</h2><table><tr><th class="num">Depth</th><th>Repo</th><th>Via</th><th>Symbol and path back to the change</th></tr>${rows(r.dependents)}</table>`;
+  } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- ingest
+$("#run-full").onclick = () => runIngest(false); $("#run-noembed").onclick = () => runIngest(true);
+async function runIngest(skipEmbed) {
+  const buttons = [$("#run-full"), $("#run-noembed")]; buttons.forEach(b => b.disabled = true);
+  const log = $("#ingest-log"); log.textContent = "Running… (Roslyn extraction takes ~10 s, embedding a few more)";
+  try {
+    const r = await api("/api/ingest?skip_embed=" + (skipEmbed ? 1 : 0), {method: "POST"});
+    log.textContent = (r.returncode === 0 ? "✓ finished\n\n" : `✗ exit code ${r.returncode}\n\n`) + r.log;
+    Object.keys(loaded).forEach(k => loaded[k] = false); chunks = []; loaded.ingest = true;
+  } catch (e) { log.textContent = "Error: " + e.message; }
+  buttons.forEach(b => b.disabled = false);
+}
+
+loaded.overview = true; loadOverview();
+</script>
+</body>
+</html>

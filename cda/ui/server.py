@@ -1,21 +1,27 @@
 """Makeshift local UI for inspecting ingestion output: chunks, the vector index and graph queries.
 
 Usage:  .venv/bin/python -m cda.ui            then open http://127.0.0.1:8765
-Serves on localhost only. Reads data/index/codegraph.json and data/index/chroma; the Search tab
-and the "Run ingest" button call OpenAI (embeddings), everything else is local.
+Serves on localhost only. Reads data/index/codegraph.json, data/index/chroma and data/runs. The Search
+tab and the "Run ingest" button call OpenAI (embeddings); "Run" on the Runs tab runs Approach A (one
+embedding plus one chat call) or Approach B (the agent: several chat calls and tool calls). Everything else
+is local.
 """
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
+from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
+from cda import agent, rag_baseline, runs
 from cda.config import ROOT, get_settings
 from cda.graph import CodeGraph
 from cda.ingest import CODEGRAPH_JSON
@@ -23,6 +29,11 @@ from cda.vector_index import _collection, embedding_text, search
 
 HOST, PORT = "127.0.0.1", 8765
 INDEX_HTML = Path(__file__).with_name("index.html")
+RUN_NAME = re.compile(r"^[A-Za-z0-9._-]+\.json$")  # a bare file name in data/runs, nothing that walks out of it
+MAX_REQUEST_CHARS = 4000
+MAX_K = 30
+MAX_TOOL_CALLS = 40
+APPROACHES = ("rag", "agent")
 
 
 class State:
@@ -179,6 +190,80 @@ def api_impact(q: dict) -> dict:
             "dependents": rows, "tests": [r for r in rows if r["is_test"]]}
 
 
+# ------------------------------------------------------------------ runs of Approach A (rag) and B (agent)
+
+def api_runs(_: dict) -> list:
+    """Saved runs of both approaches, newest first (file names start with a UTC timestamp)."""
+    if not runs.RUNS_DIR.exists():
+        return []
+    out = []
+    for path in sorted(runs.RUNS_DIR.glob("*.json"), reverse=True):
+        try:
+            r = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if r.get("approach") not in APPROACHES:
+            continue
+        plan = r.get("plan") or {}
+        out.append({"name": path.name, "approach": r["approach"], "started_at": r.get("started_at"),
+                    "request": r.get("request"), "model": r.get("model"), "k": r.get("k"),
+                    "tool_calls": r.get("tool_calls", 0), "latency_s": r.get("latency_s"),
+                    "error": bool(r.get("error")), "files": len(plan.get("files_to_change", [])),
+                    "breakpoints": len(plan.get("breakpoints", [])),
+                    "unknown_files": len(r.get("unknown_files") or [])})
+    return out
+
+
+def _with_chunk_symbols(record: dict, name: str | None) -> dict:
+    """Wrap a run record for the page, naming each retrieved chunk's symbol if the chunk is still in the index.
+
+    Wrapped as {"run": ...} because the record has its own `error` field, which the page would read as a failed call.
+    """
+    try:
+        symbols = {c["id"]: c["symbol"] for c in STATE.graph.doc["chunks"]}
+    except FileNotFoundError:
+        symbols = {}
+    for hit in record.get("retrieved", []):
+        hit["symbol"] = short(symbols[hit["id"]]) if hit["id"] in symbols else None
+        hit["in_index"] = hit["id"] in symbols
+    return {"name": name, "run": record}
+
+
+def api_run(q: dict) -> dict:
+    name = q.get("name", "")
+    if not RUN_NAME.match(name):
+        raise ValueError(f"not a run file name: {name!r}")
+    path = runs.RUNS_DIR / name
+    if not path.is_file():
+        raise ValueError(f"no such run: {name}")
+    return _with_chunk_symbols(json.loads(path.read_text()), name)
+
+
+def api_start(body: dict, runners: dict[str, Callable[..., runs.RunRecord]] | None = None) -> dict:
+    """Runs Approach A or B on one request and returns the saved record. Calls OpenAI unless runners are injected."""
+    runners = runners or {"rag": rag_baseline.run, "agent": agent.run}
+    approach = body.get("approach", "rag")
+    if approach not in APPROACHES:
+        raise ValueError(f"approach must be one of {', '.join(APPROACHES)}")
+    request = str(body.get("request", "")).strip()
+    if not request:
+        raise ValueError("the change request is empty")
+    if len(request) > MAX_REQUEST_CHARS:
+        raise ValueError(f"the change request is longer than {MAX_REQUEST_CHARS} characters")
+    if approach == "rag":
+        option, default, top = "k", rag_baseline.DEFAULT_K, MAX_K
+    else:
+        option, default, top = "max_tool_calls", agent.DEFAULT_MAX_TOOL_CALLS, MAX_TOOL_CALLS
+    try:
+        value = int(body.get(option, default))
+    except (TypeError, ValueError):
+        raise ValueError(f"{option} must be a whole number") from None
+    if not 1 <= value <= top:
+        raise ValueError(f"{option} must be between 1 and {top}")
+    record = runners[approach](request, **{option: value})
+    return _with_chunk_symbols(asdict(record), Path(record.saved_to).name if record.saved_to else None)
+
+
 def api_ingest(q: dict) -> dict:
     cmd = [sys.executable, "-m", "cda.ingest"] + (["--skip-embed"] if q.get("skip_embed") == "1" else [])
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
@@ -188,7 +273,7 @@ def api_ingest(q: dict) -> dict:
 
 ROUTES = {"/api/summary": api_summary, "/api/chunks": api_chunks, "/api/chunk": api_chunk,
           "/api/projection": api_projection, "/api/search": api_search, "/api/find": api_find,
-          "/api/impact": api_impact}
+          "/api/impact": api_impact, "/api/runs": api_runs, "/api/run": api_run}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -202,6 +287,8 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, fn, query: dict) -> None:
         try:
             self._send(200, json.dumps(fn(query)).encode(), "application/json")
+        except ValueError as e:  # bad input from the page
+            self._send(400, json.dumps({"error": str(e)}).encode(), "application/json")
         except Exception as e:  # noqa: BLE001 - surface errors to the page
             self._send(500, json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), "application/json")
 
@@ -219,6 +306,19 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/api/ingest":
             self._json(api_ingest, {k: v[0] for k, v in parse_qs(url.query).items()})
+        elif url.path == "/api/run":
+            # A JSON content type forces a CORS preflight, which this server never answers, so another
+            # website open in the browser cannot start a paid OpenAI run through this endpoint.
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                self._send(415, b'{"error": "send application/json"}', "application/json")
+                return
+            length = min(int(self.headers.get("Content-Length") or 0), 64_000)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError:
+                self._send(400, b'{"error": "body is not JSON"}', "application/json")
+                return
+            self._json(api_start, body if isinstance(body, dict) else {})
         else:
             self._send(404, b"not found", "text/plain")
 

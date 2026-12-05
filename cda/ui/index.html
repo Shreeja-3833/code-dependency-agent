@@ -73,18 +73,23 @@
   .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--quiet); margin: 8px 0; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
   .path { font-family: var(--mono); font-size: 11.5px; color: var(--quiet); }
+  textarea { font: inherit; width: 100%; min-height: 64px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); resize: vertical; }
+  .rag-section { margin-top: 18px; } .rag-section h2 { margin-bottom: 6px; }
+  .invented { color: var(--warn); } .invented code { text-decoration: underline wavy var(--warn); }
+  .item .req { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 </style>
 </head>
 <body>
 <header>
   <h1>Ingestion Inspector</h1>
-  <p>What <code>python -m cda.ingest</code> produced: Roslyn chunks, the Chroma vector index, and impact queries on the dependency graph.</p>
+  <p>What <code>python -m cda.ingest</code> produced: Roslyn chunks, the Chroma vector index, impact queries on the dependency graph, and runs of Approach A (RAG baseline) and Approach B (agent).</p>
   <nav id="tabs">
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="chunks">Chunks</button>
     <button data-tab="space">Vector space</button>
     <button data-tab="search">Search</button>
     <button data-tab="impact">Impact</button>
+    <button data-tab="rag">Runs (A / B)</button>
     <button data-tab="ingest">Run ingest</button>
   </nav>
 </header>
@@ -138,6 +143,24 @@
     </div>
   </section>
 
+  <section id="rag">
+    <p class="help"><b>A, RAG baseline:</b> the request is embedded, the <i>k</i> most similar chunks are retrieved, and one <code>gpt-4.1-mini</code> call writes the <code>ImpactPlan</code>. No tools, no graph. <b>B, agent:</b> the same instructions and output on a stronger model (<code>gpt-4.1</code>); instead of fixed chunks it calls tools in a loop (search, symbol lookup, <code>uses</code>, dependents, covering tests, package info, file reading) until the plan is supported, within a tool-call budget. Both call OpenAI (A: about 10 s; B: longer and more tokens) and save the run to <code>data/runs/</code>. Paths the model invented (not in <code>data/repos</code>) are marked <span class="invented">like this</span>.</p>
+    <div class="panel" style="margin-bottom:16px">
+      <textarea id="rq" placeholder="e.g. Rename the OrderId property to OrderNumber on the integration event Catalog publishes when an order's stock is confirmed"></textarea>
+      <div class="filters" style="margin:8px 0 0">
+        <select id="rapproach"><option value="rag">A · RAG baseline</option><option value="agent">B · agent</option></select>
+        <label class="sub" id="rk-wrap">chunks (k) <select id="rk"><option>5</option><option>8</option><option selected>12</option><option>20</option><option>30</option></select></label>
+        <label class="sub" id="rt-wrap" hidden>max tool calls <select id="rt"><option>6</option><option>8</option><option selected>12</option><option>20</option></select></label>
+        <button class="act" id="rgo">Run</button>
+        <span class="sub" id="rstatus"></span>
+      </div>
+    </div>
+    <div class="split">
+      <div><div class="sub" id="rcount"></div><div class="panel list" id="rruns"><p class="help" style="padding:12px">Loading…</p></div></div>
+      <div class="panel" id="rresult"><p class="help">Pick a saved run, or run a new request.</p></div>
+    </div>
+  </section>
+
   <section id="ingest">
     <p class="help">Runs the same pipeline as the terminal: Roslyn extraction over <code>data/repos</code>, graph build, then embedding of new or changed chunks only (unchanged chunks cost nothing). Takes about 20 seconds; the other tabs reload afterwards.</p>
     <div class="filters">
@@ -166,7 +189,7 @@ document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab
 function showTab(name) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll("main section").forEach(s => s.classList.toggle("on", s.id === name));
-  if (!loaded[name]) { loaded[name] = true; ({overview: loadOverview, chunks: loadChunks, space: loadSpace})[name]?.(); }
+  if (!loaded[name]) { loaded[name] = true; ({overview: loadOverview, chunks: loadChunks, space: loadSpace, rag: loadRuns})[name]?.(); }
 }
 
 // ---------------------------------------------------------------- overview
@@ -300,7 +323,7 @@ async function loadSpace() {
 }
 
 // ---------------------------------------------------------------- search
-$("#sgo").onclick = runSearch; $("#sq").onkeydown = e => e.key === "Enter" && runSearch();
+$("#sgo").onclick = runSearch; $("#sq").onkeydown = e => { if (e.key === "Enter") runSearch(); };
 async function runSearch() {
   const q = $("#sq").value.trim(); if (!q) return;
   const out = $("#sresults"); out.innerHTML = `<p class="help">Embedding the query and searching…</p>`;
@@ -316,7 +339,7 @@ async function runSearch() {
 }
 
 // ---------------------------------------------------------------- impact
-$("#igo").onclick = runFind; $("#iq").onkeydown = e => e.key === "Enter" && runFind();
+$("#igo").onclick = runFind; $("#iq").onkeydown = e => { if (e.key === "Enter") runFind(); };
 $("#icontainer").onchange = () => currentImpact && runImpact(currentImpact);
 let currentImpact = null;
 async function runFind() {
@@ -347,6 +370,101 @@ async function runImpact(id) {
       <h2>Tests that reach it</h2>${r.tests.length ? `<table><tr><th class="num">Depth</th><th>Repo</th><th>Via</th><th>Test and path</th></tr>${rows(r.tests)}</table>` : `<p class="sub">No test reaches this symbol statically.</p>`}
       <h2 style="margin-top:16px">All dependents</h2><table><tr><th class="num">Depth</th><th>Repo</th><th>Via</th><th>Symbol and path back to the change</th></tr>${rows(r.dependents)}</table>`;
   } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- RAG baseline (Approach A)
+let currentRun = null;
+$("#rgo").onclick = startRun;
+$("#rapproach").onchange = () => { const b = $("#rapproach").value === "agent"; $("#rk-wrap").hidden = b; $("#rt-wrap").hidden = !b; };
+const approachTag = a => a === "agent" ? `<span class="tag ok">B · agent</span>` : `<span class="tag">A · RAG</span>`;
+$("#rq").onkeydown = e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") startRun(); };
+async function loadRuns() {
+  const el = $("#rruns");
+  try {
+    const runs = await api("/api/runs");
+    $("#rcount").textContent = `${runs.length} saved run${runs.length === 1 ? "" : "s"} in data/runs`;
+    el.innerHTML = runs.length ? runs.map(r => `<div class="item ${r.name === currentRun ? "sel" : ""}" data-name="${esc(r.name)}">
+        <div class="req">${esc(r.request)}</div>
+        <div class="meta">${approachTag(r.approach)}${esc(new Date(r.started_at).toLocaleString())} · ${r.approach === "agent" ? `${r.tool_calls} tool calls` : `k=${r.k}`} · ${r.latency_s}s
+        ${r.error ? `<span class="tag no">error</span>` : `· ${r.files} files · ${r.breakpoints} breakpoints`}
+        ${r.unknown_files ? `<span class="tag no">${r.unknown_files} invented</span>` : ""}</div></div>`).join("")
+      : `<p class="help" style="padding:12px">No runs yet. Run a request above, or <code>python -m cda.rag_baseline "…"</code> / <code>python -m cda.agent "…"</code>.</p>`;
+    el.querySelectorAll(".item").forEach(i => i.onclick = () => openRun(i.dataset.name));
+  } catch (e) { el.innerHTML = `<p class="err" style="padding:12px">${esc(e.message)}</p>`; }
+}
+async function openRun(name) {
+  currentRun = name;
+  document.querySelectorAll("#rruns .item").forEach(i => i.classList.toggle("sel", i.dataset.name === name));
+  const el = $("#rresult"); el.innerHTML = `<p class="help">Loading…</p>`;
+  try { renderRun((await api("/api/run?name=" + encodeURIComponent(name))).run); }
+  catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+async function startRun() {
+  const request = $("#rq").value.trim(); if (!request) return;
+  const btn = $("#rgo"), status = $("#rstatus");
+  const approach = $("#rapproach").value;
+  btn.disabled = true;
+  status.textContent = approach === "agent" ? "The agent is exploring the code… (up to a minute)" : "Retrieving chunks and asking the model… (about 10 s)";
+  const body = approach === "agent" ? {request, approach, max_tool_calls: Number($("#rt").value)} : {request, approach, k: Number($("#rk").value)};
+  try {
+    const r = await api("/api/run", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    status.textContent = r.run.error ? "Finished with an error (saved)." : "Done.";
+    currentRun = r.name; renderRun(r.run); loadRuns();
+  } catch (e) { status.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  btn.disabled = false;
+}
+function renderRun(r) {
+  const el = $("#rresult"), p = r.plan;
+  const invented = new Set(r.unknown_files || []);
+  const path = (repo, file) => invented.has(`${repo}/${file}`)
+    ? `<span class="invented" title="not found in data/repos/${esc(repo)}"><code>${esc(file)}</code></span>` : `<code>${esc(file)}</code>`;
+  const section = (title, body) => `<div class="rag-section"><h2>${title}</h2>${body}</div>`;
+  const none = what => `<p class="sub">${what}</p>`;
+  const isAgent = r.approach === "agent";
+  let html = `<h2>${approachTag(r.approach)} ${esc(r.request)}</h2>
+    <div class="cards">
+      <div class="card"><b>${r.latency_s}s</b><span>latency</span></div>
+      <div class="card"><b>${r.input_tokens.toLocaleString()} / ${r.output_tokens.toLocaleString()}</b><span>tokens in / out</span></div>
+      ${isAgent ? `<div class="card"><b>${r.tool_calls}</b><span>tool calls (${r.requests} model requests)</span></div>`
+                : `<div class="card"><b>${r.k}</b><span>chunks retrieved</span></div>`}
+      <div class="card"><b>${p ? p.files_to_change.length : "–"}</b><span>files to change</span></div>
+      <div class="card"><b>${p ? p.breakpoints.length : "–"}</b><span>breakpoints</span></div>
+      <div class="card"><b class="${invented.size ? "invented" : ""}">${invented.size}</b><span>invented paths</span></div>
+    </div>
+    <div class="kv"><div>Model</div><div><code>${esc(r.model)}</code></div><div>Started</div><div>${esc(new Date(r.started_at).toLocaleString())}</div>
+      ${r.saved_to ? `<div>Saved to</div><div><code>${esc(r.saved_to)}</code></div>` : ""}</div>`;
+  if (r.error) html += `<p class="err">${esc(r.error)}</p>`;
+  if (p) {
+    html += section("Summary", `<p style="margin:0">${esc(p.summary)}</p>`);
+    html += section("Files to change", p.files_to_change.length ? `<table><tr><th>Repo</th><th>File</th><th>Change</th></tr>
+      ${p.files_to_change.map(f => `<tr><td>${repoTag(f.repo)}</td><td>${path(f.repo, f.file)}</td><td>${esc(f.change)}</td></tr>`).join("")}</table>` : none("None."));
+    const steps = [...p.workflow].sort((a, b) => a.order - b.order);
+    html += section("Workflow", steps.length ? `<table><tr><th class="num">#</th><th>Repo</th><th>Action</th><th>Files and package bumps</th></tr>
+      ${steps.map(s => `<tr><td class="num">${s.order}</td><td>${repoTag(s.repo)}</td><td>${esc(s.action)}</td>
+        <td>${s.files.map(f => path(s.repo, f)).join("<br>")}${s.package_bumps.map(b => `<div><code>${esc(b.package)}</code> ${esc(b.from_version)} → ${esc(b.to_version)}</div>`).join("")}</td></tr>`).join("")}</table>` : none("None."));
+    html += section("Breakpoints", p.breakpoints.length ? `<table><tr><th>Kind</th><th>Repo</th><th>Where</th><th>Why, and covering tests</th></tr>
+      ${p.breakpoints.map(b => `<tr><td><span class="tag">${esc(b.kind)}</span></td><td>${repoTag(b.repo)}</td>
+        <td><code>${esc(b.symbol)}</code><div class="path">${path(b.repo, b.file)}</div></td>
+        <td>${esc(b.reason)}${b.covering_tests.length ? `<div class="path">tests: ${b.covering_tests.map(esc).join(", ")}</div>` : ""}</td></tr>`).join("")}</table>` : none("The model predicted no breakpoints."));
+    if (p.assumptions.length) html += section("Assumptions", `<ul style="margin:0;padding-left:18px">${p.assumptions.map(a => `<li>${esc(a)}</li>`).join("")}</ul>`);
+  }
+  if (isAgent) {
+    const argText = a => Object.entries(a || {}).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ");
+    html += section(`Tool calls (${r.tool_log.length}), in order`, r.tool_log.length ? `<p class="sub" style="margin:0 0 6px">How the agent found its way: each call, what it asked for, and what came back (open a row).</p>
+      <table><tr><th class="num">#</th><th>Tool</th><th>Asked for, and the result</th></tr>
+      ${r.tool_log.map((c, i) => `<tr><td class="num">${i + 1}</td><td><code>${esc(c.tool)}</code></td>
+        <td><code>${esc(argText(c.args))}</code><details><summary>result (${c.result_chars.toLocaleString()} chars${c.result_chars > c.result.length ? ", first 4,000 shown" : ""})</summary><pre>${esc(c.result)}</pre></details></td></tr>`).join("")}</table>`
+      : none("No tool calls were made."));
+  }
+  html += section(isAgent ? `Chunks returned by search_code (${r.retrieved.length})` : `Retrieved chunks (${r.retrieved.length}, most similar first)`,
+    `<p class="sub" style="margin:0 0 6px">${isAgent ? "Only the search results; the agent also saw graph results and files it read (see tool calls)." : "All the model saw of the code. A breakpoint whose file is not here was guessed from the system overview."}</p>
+    <table><tr><th>#</th><th>Score</th><th>Symbol</th><th>Where</th></tr>
+    ${r.retrieved.map((h, i) => `<tr><td>${i + 1}</td><td style="white-space:nowrap"><span class="score"><i style="width:${Math.max(0, h.score) * 100}%"></i></span>${h.score}</td>
+      <td><code>${esc(h.symbol || h.id.split("|").pop().split("@")[0])}</code></td>
+      <td>${repoTag(h.repo)}<code>${esc(h.file)}</code>:${h.lines[0]}–${h.lines[1]}<br>
+      ${h.in_index ? `<a href="#" class="open" data-id="${esc(h.id)}">open chunk</a>` : `<span class="sub">chunk changed since this run</span>`}</td></tr>`).join("")}</table>`);
+  el.innerHTML = html;
+  el.querySelectorAll("a.open").forEach(a => a.onclick = e => { e.preventDefault(); openChunk(a.dataset.id); });
 }
 
 // ---------------------------------------------------------------- ingest

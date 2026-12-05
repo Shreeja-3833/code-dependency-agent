@@ -117,3 +117,22 @@ def test_real_graph_predicts_the_known_breaking_change():
     tests = {h.id.split("|")[1] for h in g.covering_tests(changed)}
     assert any("ContractSurfaceTests.Public_surface_matches_approved_snapshot" in t for t in tests)
     assert g.unmatched_http_calls == []
+
+
+def test_flows_to_is_data_flow_not_a_dependency(graph):
+    # Event.Id is passed into Svc.Store.Save: flows_from reports it, but dependents() does not walk it.
+    graph.g.add_node("S|M:Store.Save", type="symbol", **sym("S|M:Store.Save"))
+    graph.g.add_edge("C|P:Event.Id", "S|M:Store.Save", kind="flows_to", count=1)
+    assert graph.flows_from("C|T:Event") == {"S|M:Store.Save": ["C|P:Event.Id"]}
+    assert "C|P:Event.Id" not in graph.dependents("S|M:Store.Save")
+
+
+@pytest.mark.skipif(not CODEGRAPH_JSON.exists(), reason="run python -m cda.ingest first")
+def test_real_graph_records_which_event_fields_reach_the_buyer():
+    g = CodeGraph.load(CODEGRAPH_JSON)
+    event = "Ordering.Domain|T:eShop.Ordering.Domain.Events.OrderStartedDomainEvent"
+    ctor = "Ordering.Domain|M:eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.Buyer.#ctor(System.String,System.String)"
+    flows = g.flows_from(event)
+    assert sorted(m.rsplit(".", 1)[-1] for m in flows[ctor]) == ["UserId", "UserName"]
+    submitted = next(t for t in flows if "OrderStatusChangedToSubmittedIntegrationEvent.#ctor" in t)
+    assert [m.rsplit(".", 1)[-1] for m in flows[submitted]] == ["Order"]   # not UserId/UserName

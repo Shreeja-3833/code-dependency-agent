@@ -38,7 +38,9 @@ public sealed record SymbolNode(
     bool Generated);       // EF migrations and similar generated code
 
 public sealed record EdgeRecord(string Source, string Target, string Kind, int Count);
-// Edge kinds: calls | creates | accesses | uses_type | inherits | implements | overrides | subscribes
+// Edge kinds: calls | creates | accesses | uses_type | inherits | implements | overrides | subscribes | flows_to
+// flows_to: a property or field read in an argument or an assignment, pointing at the method, constructor,
+// property or field it is passed into (data flow between members, e.g. Event.UserName -> Buyer..ctor).
 
 public sealed record EndpointRecord(
     string Id, string HttpMethod, string Route, string? Handler, string Assembly, string Repo, string File, int Line);

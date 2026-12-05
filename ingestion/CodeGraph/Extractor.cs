@@ -184,6 +184,24 @@ internal sealed class Extractor(
                     }
                     break;
 
+                case ArgumentSyntax argument:
+                    // A value passed as an argument flows into the method or constructor being called.
+                    if (argument.Parent?.Parent is { } call
+                        && model.GetSymbolInfo(call).Symbol is IMethodSymbol callee && IsOurs(callee))
+                    {
+                        AddFlows(model, argument.Expression, Ids.Of(Normalize(callee)));
+                    }
+                    break;
+
+                case AssignmentExpressionSyntax assignment:
+                    // A value assigned to a property or field (also in object initializers) flows into it.
+                    if (Normalize(model.GetSymbolInfo(assignment.Left).Symbol) is (IPropertySymbol or IFieldSymbol) and var assigned
+                        && IsOurs(assigned))
+                    {
+                        AddFlows(model, assignment.Right, Ids.Of(assigned));
+                    }
+                    break;
+
                 case SimpleNameSyntax name:
                     if (name.Parent is ObjectCreationExpressionSyntax)
                     {
@@ -214,6 +232,28 @@ internal sealed class Extractor(
                         _ => "accesses",
                     });
                     break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records "flows_to" edges from each of our properties and fields read inside <paramref name="value"/>
+    /// to <paramref name="target"/>, e.g. <c>new Buyer(domainEvent.UserId, ...)</c> gives
+    /// OrderStartedDomainEvent.UserId -> Buyer..ctor. Data flow at the level of members, not values: it says
+    /// which fields feed which call, not how they are transformed.
+    /// </summary>
+    private void AddFlows(SemanticModel model, ExpressionSyntax value, string? target)
+    {
+        if (target is null)
+        {
+            return;
+        }
+        foreach (var name in value.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
+        {
+            if (Normalize(model.GetSymbolInfo(name).Symbol) is (IPropertySymbol or IFieldSymbol) and var member
+                && IsOurs(member))
+            {
+                AddEdge(Ids.Of(member), target, "flows_to");
             }
         }
     }

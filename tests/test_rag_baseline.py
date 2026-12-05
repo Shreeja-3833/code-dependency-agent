@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic_ai.models.test import TestModel
 
-from cda import rag_baseline
+from cda import rag_baseline, runs
 from cda.ingest import CODEGRAPH_JSON
 from cda.prompts import system_overview, wrap_request
 from cda.schema import ImpactPlan
@@ -40,7 +40,7 @@ def test_system_overview_lists_package_wiring():
 
 @needs_codegraph
 def test_run_records_plan_usage_and_unknown_paths(tmp_path, monkeypatch):
-    monkeypatch.setattr(rag_baseline, "RUNS_DIR", tmp_path)
+    monkeypatch.setattr(runs, "RUNS_DIR", tmp_path)
     seen = {}
 
     def fake_retriever(query, k):

@@ -31,6 +31,9 @@ Rules:
 - Only name files, symbols and tests you have seen. If something you need was not shown, say so in assumptions
   instead of guessing a path.
 - A breakpoint is a specific place that breaks. Do not list files that merely need a version bump as breakpoints.
+- Plan the change where it takes effect. Data that has to be stored belongs on the entity that persists it, with its
+  database mapping and a migration; events, commands and DTOs only carry it there. If the request names a place
+  where changing only that would not achieve the request's goal, plan the change that does, and say why in assumptions.
 """
 
 

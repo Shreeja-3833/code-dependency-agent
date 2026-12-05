@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
+import threading
 from dataclasses import dataclass
 
 import chromadb
@@ -19,6 +20,9 @@ from openai import OpenAI
 from cda.config import Settings, get_settings
 
 COLLECTION = "code_chunks"
+# Chroma's client set-up is not thread-safe (two threads creating a client at once fail with a KeyError on the
+# path). The agent runs tool calls in parallel and the UI serves requests on threads, so Chroma access is serialised.
+_CHROMA_LOCK = threading.RLock()
 EMBED_BATCH = 100
 
 
@@ -52,7 +56,8 @@ def _client(settings: Settings) -> chromadb.ClientAPI:
 
 
 def _collection(settings: Settings):
-    return _client(settings).get_or_create_collection(COLLECTION, metadata={"hnsw:space": "cosine"})
+    with _CHROMA_LOCK:
+        return _client(settings).get_or_create_collection(COLLECTION, metadata={"hnsw:space": "cosine"})
 
 
 def _embed(openai: OpenAI, model: str, texts: list[str]) -> list[list[float]]:
@@ -107,10 +112,11 @@ def build_index(doc: dict, settings: Settings | None = None) -> dict:
 
 def search(query: str, k: int = 8, repo: str | None = None, settings: Settings | None = None) -> list[SearchHit]:
     settings = settings or get_settings()
-    collection = _collection(settings)
-    vector = _embed(OpenAI(api_key=settings.openai_api_key), settings.embedding_model, [query])[0]
-    result = collection.query(query_embeddings=[vector], n_results=k, where={"repo": repo} if repo else None,
-                              include=["metadatas", "documents", "distances"])
+    vector = _embed(OpenAI(api_key=settings.openai_api_key), settings.embedding_model, [query])[0]  # outside the lock
+    with _CHROMA_LOCK:
+        collection = _collection(settings)
+        result = collection.query(query_embeddings=[vector], n_results=k, where={"repo": repo} if repo else None,
+                                  include=["metadatas", "documents", "distances"])
     hits = []
     for cid, meta, text, distance in zip(result["ids"][0], result["metadatas"][0], result["documents"][0],
                                          result["distances"][0]):

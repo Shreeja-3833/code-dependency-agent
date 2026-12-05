@@ -8,6 +8,9 @@ Edges (source depends on target)
     calls, creates, accesses, uses_type, inherits, implements, overrides, subscribes   from Roslyn
     routes_to     endpoint -> handler method
     http_calls    test code -> endpoint, matched from the URL string the test sends
+    flows_to      data flow, not a dependency: a property/field read in an argument or assignment -> the
+                  method, constructor, property or field it is passed into (Event.UserName -> Buyer..ctor).
+                  Not walked by dependents(); see flows_from().
 
 "What breaks if X changes" is a reverse walk: everything with a path to X. Two refinements:
 - virtual dispatch: a caller of IFoo.Bar is affected by a change to Foo.Bar, so the walk also steps
@@ -126,6 +129,16 @@ class CodeGraph:
                     seen[src] = Hit(src, depth + 1, node, data["kind"])
                     queue.append((src, depth + 1))
         return seen
+
+    def flows_from(self, type_id: str) -> dict[str, list[str]]:
+        """Where a type's data goes: {target member -> [this type's properties/fields passed into it]}."""
+        own = {type_id, *self.members(type_id)}
+        out: dict[str, list[str]] = {}
+        for member in own:
+            for _, target, kind in self.g.out_edges(member, data="kind"):
+                if kind == "flows_to" and target not in own and self.g.nodes[target].get("type") == "symbol":
+                    out.setdefault(target, []).append(member)
+        return out
 
     def covering_tests(self, changed: str | list[str]) -> list[Hit]:
         """Test methods that reach the changed symbols through calls, references or HTTP, closest first."""

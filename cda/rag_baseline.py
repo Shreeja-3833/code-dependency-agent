@@ -11,22 +11,21 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 
-from cda.config import ROOT, get_settings
+from cda import runs
+from cda.config import get_settings
 from cda.ingest import CODEGRAPH_JSON
-from cda.prompts import BASE_INSTRUCTIONS, known_file, system_overview, wrap_request
+from cda.prompts import BASE_INSTRUCTIONS, system_overview, wrap_request
+from cda.runs import RunRecord, check_paths
 from cda.schema import ImpactPlan
 from cda.vector_index import SearchHit, search
 
-RUNS_DIR = ROOT / "data" / "runs"
 DEFAULT_K = 12
 
 RAG_INSTRUCTIONS = """\
@@ -34,25 +33,6 @@ You have no tools. Below the change request you are given the code chunks most s
 from a vector index over all three repos (most similar first). Each chunk starts with a header naming its
 repo, project, file and line range. Base your answer only on these chunks and the system overview.
 """
-
-
-@dataclass
-class RunRecord:
-    approach: str
-    request: str
-    model: str
-    k: int
-    started_at: str
-    latency_s: float
-    input_tokens: int
-    output_tokens: int
-    requests: int
-    tool_calls: int
-    retrieved: list[dict]
-    plan: dict | None
-    unknown_files: list[str] = field(default_factory=list)  # paths in the plan that do not exist in data/repos
-    error: str | None = None
-    saved_to: str | None = None
 
 
 def format_context(hits: list[SearchHit]) -> str:
@@ -64,13 +44,6 @@ def format_context(hits: list[SearchHit]) -> str:
 
 def build_prompt(request: str, hits: list[SearchHit]) -> str:
     return f"{wrap_request(request)}\n\nRetrieved code ({len(hits)} chunks, most similar first):\n\n{format_context(hits)}"
-
-
-def check_paths(plan: ImpactPlan) -> list[str]:
-    paths = {(f.repo, f.file) for f in plan.files_to_change}
-    paths |= {(s.repo, f) for s in plan.workflow for f in s.files}
-    paths |= {(b.repo, b.file) for b in plan.breakpoints}
-    return sorted(f"{repo}/{file}" for repo, file in paths if not known_file(repo, file))
 
 
 def run(request: str, k: int = DEFAULT_K, model: Model | str | None = None,
@@ -105,17 +78,14 @@ def run(request: str, k: int = DEFAULT_K, model: Model | str | None = None,
     record.latency_s = round(time.perf_counter() - t0, 2)
 
     if save:
-        RUNS_DIR.mkdir(parents=True, exist_ok=True)
-        slug = re.sub(r"[^a-z0-9]+", "-", request.lower())[:40].strip("-")
-        path = RUNS_DIR / f"{started.strftime('%Y%m%dT%H%M%S')}-rag-{slug}.json"
-        record.saved_to = str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
-        path.write_text(json.dumps(asdict(record), indent=2))
+        runs.save(record, started)
     return record
 
 
 def print_record(r: RunRecord) -> None:
-    print(f"\nRAG baseline · {r.model} · k={r.k} · {r.latency_s}s · {r.input_tokens} in / {r.output_tokens} out tokens")
-    print("retrieved:", ", ".join(f"{h['repo']}/{h['file'].split('/')[-1]} ({h['score']})" for h in r.retrieved))
+    head = f"RAG baseline · {r.model} · k={r.k}" if r.approach == "rag" else f"Agent · {r.model} · {r.tool_calls} tool calls"
+    print(f"\n{head} · {r.latency_s}s · {r.requests} requests · {r.input_tokens} in / {r.output_tokens} out tokens")
+    print("retrieved:", ", ".join(f"{h['repo']}/{h['file'].split('/')[-1]} ({h['score']})" for h in r.retrieved) or "none")
     if r.error:
         print("ERROR:", r.error)
         return

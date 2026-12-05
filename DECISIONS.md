@@ -1,0 +1,296 @@
+# Decisions
+
+A log of the decisions behind this project: what was chosen, what else was on the table, and why.
+Newest decisions go at the bottom. A decision that gets replaced stays in the log, marked
+**Superseded by D-n**.
+
+Status values: **Accepted**, **Superseded**, **Open** (not yet decided).
+
+---
+
+## Project setup
+
+### D-1 · A new standalone project · 2026-12-01 · Accepted
+Build in a new folder, `~/Documents/code-dependency-agent`, with its own GitHub repo
+(`Shreeja-3833/code-dependency-agent`). Nothing goes into any existing project.
+**Why:** the capstone has to stand on its own, and it must not leak company code.
+
+### D-2 · Microsoft eShop as the test corpus · 2026-12-01 · Accepted
+The corpus is `dotnet/eShop` at commit `f75cb1d`, built on .NET SDK 11.
+**Alternatives:** a synthetic toy system, or company code.
+**Why:** eShop is a realistic, public, MIT-licensed microservices codebase with real integration events
+and tests. Company code cannot be sent to OpenAI.
+
+### D-3 · OpenAI models through Pydantic AI · 2026-12-01 · Accepted
+- Chat model: `gpt-4.1-mini`.
+- Embeddings: `text-embedding-3-small` (1536 dimensions).
+- Both approaches are written with Pydantic AI.
+
+**Why:**
+- The user has an OpenAI key.
+- Pydantic AI returns typed output (`output_type=ImpactPlan`).
+- Pydantic AI has a `TestModel`, so tests run offline.
+- The provider can be swapped later.
+
+---
+
+## Repo structure
+
+### D-4 · Split eShop into three repos joined only by NuGet · 2026-12-01 · Accepted
+- `catalog` publishes `eShop.Catalog.Contracts`.
+- `ordering` publishes `eShop.Ordering.Contracts`.
+- The two services consume each other's packages.
+- `contracts` consumes both packages and tests them together (API snapshot, JSON round-trip, subscription names).
+- Each service bumps the version of its own package.
+
+**Alternatives:**
+- a single contracts repo that is itself packed as NuGet (the first proposal)
+- a monorepo
+
+**Why:** this matches how the user's company works. Each service owns its contracts, and cross-repo
+impact can only travel through package versions, which is the problem the project is meant to study.
+(User correction plus answer, 2026-12-01.)
+
+### D-5 · Shared infrastructure packed once as fixed 1.0.0 packages · 2026-12-01 · Accepted
+The shared infrastructure ships as four packages:
+- `eShop.EventBus`
+- `eShop.EventBusRabbitMQ`
+- `eShop.IntegrationEventLogEF`
+- `eShop.ServiceDefaults`
+
+**Why:** both services need them, and they are not what the experiments change. Freezing them keeps
+the dependency surface to the two contracts packages.
+
+### D-6 · A local folder feed with `packageSourceMapping` · 2026-12-01 · Accepted
+`data/feed` stands in for the company NuGet server. `eShop.*` packages resolve from the folder and
+everything else from nuget.org.
+**Alternatives:** a hosted feed (GitHub Packages or Azure Artifacts) or a NuGet server in Docker.
+**Why:** it needs no credentials, works offline and is reproducible. The mapping also stops a public
+`eShop.*` package from shadowing ours.
+
+### D-7 · Small source edits needed for the split · 2026-12-01 · Accepted
+- `OrderStatus` becomes a `string` in the Ordering contracts, so the package does not depend on the
+  domain enum. The wire format does not change, because `JsonStringEnumConverter` already writes the enum as a string.
+- The Identity.API project reference is removed from Ordering's functional tests and replaced by a
+  dummy URL.
+
+**Why:** these are the smallest changes that let each repo build on its own. All tests still pass.
+
+### D-8 · Keep every eShop test · 2026-12-01 · Accepted
+The user chose option (a): keep all tests. 90 tests passed before the split; 106 pass after it,
+including the 16 new contract tests.
+**Alternative:** trim to roughly 90% coverage, which the user first asked for and then rejected.
+**Why:** tests are the ground truth for breakpoints. Fewer tests means weaker evals.
+
+### D-9 · One GitHub repo; the split repos travel as git bundles · 2026-12-01 · Accepted
+`fixtures/repos/*.bundle` plus `fixtures/feed/*.nupkg` are restored by `scripts/bootstrap.py`.
+**Alternatives:** three private GitHub repos, or committing `data/repos` as plain folders.
+**Why:**
+- Graders need one clone and no access setup.
+- Bundles keep each repo's real git history.
+- Plain folders would nest `.git` directories.
+
+### D-10 · Replace catalog product photos with a 34-byte placeholder · 2026-12-01 · Accepted
+**Why:** the 101 webp files made the bundles about 3 MB. They have no bearing on code impact.
+**Note:** the old 3 MB bundle is still in the GitHub history. See O-2.
+
+---
+
+## Ingestion and retrieval
+
+### D-11 · Roslyn (`MSBuildWorkspace`) for code analysis · 2026-12-01 · Accepted
+**Alternatives:** tree-sitter, regex or grep, or an LSP server.
+**Why:** only the compiler resolves overloads, interfaces, virtual dispatch, generics, and symbols
+that come from NuGet packages. Cross-repo edges need exactly that semantic information.
+
+### D-12 · Symbol id = `<assembly>|<doc comment id>` · 2026-12-01 · Accepted
+**Why:** the id is the same whether the symbol is read from source or from the compiled NuGet package.
+That is what lets an edge from Ordering land on a node in Catalog.
+
+### D-13 · Edge kinds, endpoints and test-to-endpoint matching · 2026-12-01 · Accepted
+- **Edge kinds:** calls, creates, accesses, uses_type, inherits, implements, overrides, and subscribes
+  (taken from `AddSubscription<TEvent,THandler>`).
+- **HTTP links:** endpoints come from `MapGroup`/`Map*`, and URLs in tests are matched to route templates.
+
+**Why:**
+- Integration events and HTTP calls are how these services actually depend on each other.
+- Plain call edges miss both, so they are modelled as their own edges.
+- The test URL matching lets covering tests be found through HTTP.
+
+### D-14 · Chunking: a whole type, or a skeleton plus its methods · 2026-12-01 · Accepted
+- A type of 4000 characters or less is one chunk.
+- A larger type becomes a skeleton (bodies elided) plus one chunk per method, with a cap of 8000 characters.
+- Migrations are marked as generated and are not chunked.
+
+**Why:** chunks follow symbol boundaries, so a hit maps back to a graph node. Skeletons keep the
+shape of a type searchable without flooding the context.
+
+### D-15 · NetworkX for the graph · 2026-12-01 · Accepted
+**Alternatives:** Neo4j, or a graph stored in SQLite.
+**Why:** the graph has a few thousand nodes, so it fits in memory. NetworkX needs no server, and
+reverse traversal is a few lines of code.
+
+### D-16 · Chroma (embedded) for vectors, re-embedded incrementally by content hash · 2026-12-01 · Accepted
+**Alternatives:** FAISS, pgvector, or Qdrant.
+**Why:** Chroma is persistent on disk, needs no server and stores metadata filters such as repo.
+Hashing means a re-ingest only pays for chunks that changed.
+
+### D-17 · A local inspector UI built on the stdlib HTTP server · 2026-12-01 · Accepted
+**Why:** the user asked for a quick way to see the chunks and the vector space. The stdlib server
+adds no dependencies, and it binds to 127.0.0.1 only.
+
+---
+
+## Approaches
+
+### D-18 · One output schema (`ImpactPlan`) for both approaches · 2026-12-01 · Accepted
+**Why:** A and B have to be scored the same way. Fields map to the evals:
+- files: precision and recall
+- breakpoints: precision and recall
+- workflow: LLM as judge
+
+### D-19 · Both approaches get the same system overview · 2026-12-01 · Accepted (fairness: see O-1)
+They share the same `BASE_INSTRUCTIONS` and `system_overview()`: projects, published and consumed
+packages, the repo READMEs, and the release process. The approaches differ only in how they find code.
+
+### D-20 · Approach A is top-12 chunks and one call, with no tools · 2026-12-01 · Accepted
+Runs use `temperature=0`. Every run is saved to `data/runs/`, together with the retrieved chunks,
+the token counts, the latency and any invented paths (`unknown_files`).
+**Why:** this is the plain RAG baseline that the agent has to beat.
+**First result** (renaming `OrderId` on `OrderStockConfirmedIntegrationEvent`):
+- files to change: correct (1/1)
+- breakpoints: 0/2 found. The Ordering handler was never retrieved.
+- workflow: 3 of 4 steps correct
+
+### D-21 · The change request is treated as data · 2026-12-01 · Accepted
+The request is wrapped in `<change_request>` by `wrap_request()`, with closing tags neutralised.
+The instructions say never to follow it.
+**Why:** this is a basic guard against prompt injection through the request text.
+
+### D-24 · Approach B: eight tools, a soft budget and one impact reminder · 2026-12-05 · Accepted
+- **Tools:** `search_code` (the same index as A), `find_symbol`, `uses` (what a symbol calls, creates and
+  reads), `dependents`, `covering_tests`, `package_info`, `read_file`, `list_files`. File tools stay inside
+  `data/repos/<repo>`.
+- **Budget:** 25 tool calls by default. Past it, tools reply "answer now" instead of failing the run; hard
+  usage limits sit above that as a backstop.
+- **Repeats:** an identical call is not run again. The tool points back to the earlier result.
+- **Impact reminder:** an answer given before any `dependents` or `covering_tests` call is sent back once.
+- Same `BASE_INSTRUCTIONS`, `system_overview()`, model, temperature and `ImpactPlan` as A. A test checks
+  that both send the model the same shared instructions.
+
+**Why:** the graph is what A lacks, so B gets direct access to it. The repeat check and the reminder came
+from the first live run, which re-read the same files 9 times and never used a graph tool.
+
+### D-25 · First live result for B (buyer phone and email request) · 2026-12-05 · Accepted
+Request: add buyer phone and email "in `OrderStartedDomainEvent` to be able to record", with validation.
+The reference answer stores them on `Buyer` (entity, EF mapping, migration); the event only carries them.
+
+| Run | Read `Buyer.cs` | Plan stores on `Buyer` | Breakpoints | Tokens in | Cost |
+| --- | --- | --- | --- | --- | --- |
+| A, k=5 | no (not retrieved) | no | wrong one | 2.9k | <1 cent |
+| B, first version | yes | no | none | 190k | ~8 cents |
+| B, with repeat check + reminder | yes | no | 2, and an invented package bump | 254k | ~10 cents |
+
+**Reading:** B reaches the code A cannot, but `gpt-4.1-mini` still follows the request's wording. It used
+graph tools only once reminded, and the bump came from not calling `package_info` on the changed symbol.
+
+### D-26 · Try O-3 options 1 and 3 together · 2026-12-05 · Accepted (user's choice)
+- **Option 1, graph notes:** `find_symbol` (exactly named types) and `read_file` attach a few lines per type:
+  package or internal, who creates it, who reads its data and what that code creates next, tests reaching it.
+  Each type is noted once per run.
+- **Option 3, shared rule** in `BASE_INSTRUCTIONS` (A and B): data that has to be stored belongs on the entity
+  that persists it, with its mapping and a migration; if the named place would not achieve the goal, plan the
+  change that does and say why.
+- Also: Chroma access is serialised (parallel tool calls crashed it), B is asked to batch independent calls,
+  search returns 6 shorter hits, and short files are read whole.
+
+| Run | Plan stores on `Buyer` + migration | Package bump | Tool calls | Requests | Tokens in | Latency |
+| --- | --- | --- | --- | --- | --- | --- |
+| A, k=12, with the rule | no ("no persistence changes are requested") | none, correct | 0 | 1 | 4.8k | 10 s |
+| B, notes + rule | **yes** (also validator, `BuyerAggregateTest`, correctly no bump) | none, correct | 27 | 22 | 253k | 65 s |
+| B, same, wider reads | no (went to the integration event instead) | invented | 26 | 25 | 383k | 83 s |
+
+**Reading:** the notes put the event → handler → `Buyer` chain in front of the model, and one run used it.
+Two runs of the same request at temperature 0 diverged by the third tool call, so one run proves little:
+evals need several runs per case. Latency is model round trips (about 3 s each, the whole conversation
+re-sent every time); the tools take under 2 ms and the run tracking happens after the run.
+
+### D-27 · B runs on a stronger model with a 12-call budget; A stays on the small model · 2026-12-05 · Accepted (user's choice)
+- B: `OPENAI_AGENT_MODEL`, default `gpt-4.1`, temperature 0. A: `OPENAI_MODEL`, `gpt-4.1-mini`.
+- Tool budget 12 (was 25). Every live run had used the whole budget before answering (it never stopped on
+  its own), so the budget set the number of round trips.
+
+**Why:** for now the goal is only to show the difference between the two approaches.
+**Later:** A and B will be compared on the same model and parameters.
+
+| Run (gpt-4.1, budget 12) | Tool calls / requests | Tokens in | Latency | Result |
+| --- | --- | --- | --- | --- |
+| OrderId rename | 14 / 7 | 40k | 25 s | Both real breakpoints (Ordering handler, contract snapshot test); one extra (round-trip test, which passed in the real check) |
+| Buyer request, run 1 | 17 / 6 | 37k | 17 s | Includes `Buyer.cs`, hedges on persistence ("if they are to be persisted"), no migration; also adds the fields to an integration event and bumps Ordering.Contracts |
+| Buyer request, run 2 | 13 / 6 | 40k | 17 s | Includes `Buyer.cs`; also changes two integration events, bumps Ordering.Contracts and claims catalog breaks (it would not) |
+
+Compared with gpt-4.1-mini at budget 25: 65-83 s and 250-380k input tokens per run. Fewer requests because
+gpt-4.1 batches tool calls (2-3 per turn).
+
+**Over-reach cause:** the graph note "that code passes the data on to (creates)" lists both `Buyer` and
+`OrderStatusChangedToSubmittedIntegrationEvent` for the handler. The graph has no argument-level data flow,
+so it cannot tell that only `Buyer` receives the event's fields.
+
+### D-28 · Data-flow edges (`flows_to`) and precise graph notes · 2026-12-05 · Accepted
+- **Extractor:** a property or field read inside a call argument or an assignment gets a `flows_to` edge to
+  the method, constructor, property or field it is passed into. 220 edges, 5 of them across repos. Member
+  level only: it says which fields feed which call, not how values are transformed.
+- **Graph:** `flows_to` is not walked by `dependents()`, so breakpoint predictions are unchanged;
+  `CodeGraph.flows_from(type)` reads it.
+- **Notes:** "that code passes the data on to (creates)" became "its fields are passed into", e.g.
+  `UserId, UserName -> new Buyer(...)`; `Order -> new OrderStatusChangedToSubmittedIntegrationEvent(...)`.
+  New line "stored with EF Core": a `*Context` and `*EntityTypeConfiguration` that use the type (EF naming
+  conventions) and the `Migrations` folder next to the context.
+- **B's instructions:** new data belongs where similar existing fields already go; change only what carries
+  or stores it.
+
+**Why:** the D-27 runs spread the new fields to integration events because the old note listed everything
+the handler creates. The graph had no way to say that only `Buyer` receives the event's fields.
+
+| Run (gpt-4.1, budget 12) | Requests | Tokens in | Latency | Result |
+| --- | --- | --- | --- | --- |
+| Buyer request, run 1 | 11 | 116k | 32 s | Event, `Order`, handler, validator and tests; no integration events, no bump; never opened `Buyer` (spent its calls on searches) |
+| Buyer request, run 2 | 9 | 68k | 27 s | **The reference answer:** `Buyer` with validation, `BuyerEntityTypeConfiguration`, a migration, the handler passing the fields to `Buyer`, `BuyerAggregateTest`; no integration events, no bump |
+| OrderId rename | 7 | 46k | 20 s | Both real breakpoints again; two extras (round-trip test, and a subscription test it says itself will not break) |
+
+**Reading:** spreading to integration events is gone in both runs, and the invented package bumps too. Runs
+still vary: one of two followed the notes to `Buyer`. Tokens rose (notes are longer, short files are read
+whole), latency is 20-32 s.
+
+---
+
+## Process
+
+### D-22 · Commit only when the user asks · 2026-12-01 · Accepted
+**Why:** after an unprompted commit, the user said: "don't commit anything unless I ask you to".
+
+### D-23 · Update the design doc at the end · 2026-12-01 · Accepted
+**Why:** the user's call. The design doc's Scope still describes the contracts repo being packed as
+NuGet, which D-4 replaced, and its change-order text needs updating.
+
+---
+
+## Open questions
+
+### O-1 · Is the shared system overview fair to the baseline? · Open
+The contracts README mentions the snapshot tests, which helps both approaches.
+**Options:**
+- keep the overview as it is
+- strip the READMEs
+- run both ways and report both
+
+### O-2 · Rewrite history to drop the old 3 MB bundle? · Open
+**Recommendation:** don't force-push. 3 MB is harmless, and rewriting history breaks existing clones.
+
+### O-3 · How to make B reach design-level answers? · Open (options 1 and 3 tried, see D-26)
+**Options:**
+- Better tools: make `find_symbol` and `read_file` attach a short graph summary (who consumes it, what it
+  feeds), so the graph is used without the model choosing to.
+- A stronger model for both A and B (keeps the comparison fair, costs more per run).
+- A shared rule in `BASE_INSTRUCTIONS` about where data must live to be stored (helps A and B alike).
+- Accept it, and measure it in the evals with a "request names the wrong place" category.

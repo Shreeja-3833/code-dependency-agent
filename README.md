@@ -4,12 +4,15 @@ Capstone: change impact analysis for multi-repo C# microservices. Given a natura
 change request, predict which repos and files must change, in what order, and which consumers
 will break; then validate the prediction in a Docker sandbox.
 
+Rules for working in the repo are in [AGENTS.md](AGENTS.md); why things are the way they are is in
+[DECISIONS.md](DECISIONS.md).
+
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `ingestion/` | C# Roslyn tool: extracts symbols, cross-repo references, test coverage |
-| `cda/` | Python: graph + vector index, RAG baseline (A), ReAct agent (B), guardrails, sandbox, evals |
+| `cda/` | Python: graph + vector index, RAG baseline (A), agent (B), run records, inspector UI. Next: sandbox, evals |
 | `data/` | eShop split into 3 repos + generated indexes (git-ignored) |
 | `tests/` | pytest |
 
@@ -17,11 +20,12 @@ will break; then validate the prediction in a Docker sandbox.
 
 ```sh
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env   # then add OPENAI_API_KEY
+cp .env.example .env   # then add OPENAI_API_KEY (model names have defaults)
 .venv/bin/python -m cda.smoke
 ```
 
-Also needed: .NET SDK (for Roslyn ingestion and building eShop) and Docker (sandbox).
+`.env` sets `OPENAI_MODEL` (Approach A, default `gpt-4.1-mini`), `OPENAI_AGENT_MODEL` (Approach B,
+default `gpt-4.1`) and `OPENAI_EMBEDDING_MODEL`. Also needed: .NET SDK (for Roslyn ingestion and building eShop) and Docker (sandbox).
 
 ## The eShop repos
 
@@ -54,10 +58,12 @@ After committing changes inside a split repo, run `scripts/export_bundles.py` an
 
 - `ingestion/CodeGraph` (C#, Roslyn) loads every repo's solution and writes `data/index/codegraph.json`:
   projects and the eShop packages they publish/consume, symbols, reference edges (calls, accesses, creates,
-  uses_type, inherits, implements, overrides, subscribes), HTTP endpoints, the URLs tests call, and
+  uses_type, inherits, implements, overrides, subscribes, and `flows_to`: which fields are passed into which
+  calls and constructors), HTTP endpoints, the URLs tests call, and
   class/method code chunks. Symbol ids are `<assembly>|<doc comment id>`, identical for source and
   NuGet-package symbols, so edges cross repos.
-- `cda/graph.py` loads it into NetworkX: `dependents()` (what breaks), `covering_tests()`, `consumers_of()`.
+- `cda/graph.py` loads it into NetworkX: `dependents()` (what breaks), `covering_tests()`, `consumers_of()`,
+  `flows_from()` (data flow; not walked for breakpoints).
 - `cda/vector_index.py` embeds chunks into Chroma (`data/index/chroma`) and searches them.
 
 ## Inspecting ingestion
@@ -68,7 +74,8 @@ After committing changes inside a split repo, run `scripts/export_bundles.py` an
 
 Tabs: Overview (counts, projects, packages), Chunks (raw code, embedded text, stored vector, nearest
 neighbours), Vector space (PCA map of all embeddings), Search (Approach A's retrieval), Impact (graph
-dependents, covering tests, package consumers), Run ingest.
+dependents, covering tests, package consumers), Runs (A / B): start a run of either approach and browse saved
+runs, with B's tool calls in order, Run ingest.
 
 ## Approach A: RAG baseline
 
@@ -79,3 +86,20 @@ dependents, covering tests, package consumers), Run ingest.
 Embeds the request, retrieves the top 12 chunks, and makes one LLM call that returns an `ImpactPlan`
 (`cda/schema.py`, shared with the agent): files to change, ordered workflow with package bumps,
 breakpoints with covering tests, assumptions. Runs are saved to `data/runs/`.
+
+## Approach B: agent
+
+```sh
+.venv/bin/python -m cda.agent "Rename OrderId to OrderNumber on OrderStockConfirmedIntegrationEvent" [--max-tool-calls 12]
+```
+
+A Pydantic AI agent on `OPENAI_AGENT_MODEL` (gpt-4.1) that returns the same `ImpactPlan`. It has 8 tools:
+`search_code`, `find_symbol`, `uses`, `dependents`, `covering_tests`, `package_info`, `read_file` and
+`list_files`. Each type it looks up or reads comes with graph notes: package or internal, who creates it,
+which fields are passed into what, how it is stored (EF Core, migrations) and which tests reach it.
+After 12 tool calls the tools tell it to answer; repeated calls are refused, and it is reminded once if it
+answers without checking dependents or covering tests. A and B share the same base instructions and system
+overview (`cda/prompts.py`). Runs are saved to `data/runs/` with the full tool log (`cda/runs.py`).
+
+A runs on the smaller model on purpose, as the baseline; comparing both on the same model comes later
+(DECISIONS.md, D-27). Runs of B take about 20 to 32 s.

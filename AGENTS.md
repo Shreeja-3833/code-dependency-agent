@@ -17,7 +17,7 @@ Two approaches return the same schema so they can be scored the same way:
 - **A, RAG baseline** (`cda/rag_baseline.py`): top-k chunks and one LLM call. No tools.
 - **B, agent** (`cda/agent.py`): a Pydantic AI ReAct agent with search, graph and file-read tools, capped per request.
 
-Predictions are validated by applying the change in a Docker sandbox and running builds and tests (not built yet).
+Ground truth comes from the sandbox (`cda/sandbox.py`): it applies a reference change to fresh copies of the repos, releases it, and builds and tests. Unit and contract tests run in an offline container; functional tests run on the host (D-29).
 
 ## Layout
 
@@ -31,6 +31,8 @@ Predictions are validated by applying the change in a Docker sandbox and running
 | `cda/prompts.py` | Shared instructions, system overview, `wrap_request`, `known_file` |
 | `cda/rag_baseline.py` | Approach A |
 | `cda/agent.py` | Approach B: 8 tools, graph notes on looked-up and read types, tool budget, repeat detection, one reminder to check impact |
+| `cda/sandbox.py` | Ground truth: apply a case's patches, release, build and test (container tier + host tier for functional tests) → `data/sandbox/results/` |
+| `evals/cases/` | Eval cases: `case.json` plus `core/` and `fix/` patches per repo |
 | `cda/runs.py` | `RunRecord`, `check_paths`, saving runs to `data/runs/` (shared by A and B) |
 | `cda/ui/` | Local inspector UI (stdlib `http.server`, binds 127.0.0.1:8765 only) |
 | `ingestion/CodeGraph/` | C# Roslyn extractor (net11.0, warnings are errors) → `data/index/codegraph.json` |
@@ -39,7 +41,7 @@ Predictions are validated by applying the change in a Docker sandbox and running
 | `scripts/export_bundles.py` | Writes `data/repos/*` back to `fixtures/` after you commit inside a split repo |
 | `scripts/contracts_tests/` | Source of the contracts repo's tests |
 | `fixtures/` | Committed git bundles of the split repos and the NuGet feed snapshot |
-| `data/` | Git-ignored. Repos, feed, index, Chroma DB, run records |
+| `data/` | Git-ignored. Repos, feed, index, Chroma DB, run records, sandbox caches and results |
 | `tests/` | pytest |
 
 ## Commands
@@ -52,6 +54,8 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m cda.rag_baseline "<request>" [--k 12]
 .venv/bin/python -m cda.agent "<request>" [--max-tool-calls 12]
 .venv/bin/python -m cda.ui                         # http://127.0.0.1:8765
+.venv/bin/python -m cda.sandbox warm               # once: pull the SDK image, fill the offline NuGet cache (Docker needed)
+.venv/bin/python -m cda.sandbox run evals/cases/<id> [--phase core|full|both] [--skip-host] [--keep]
 ```
 
 Use `.venv/bin/python` and not the system Python. Tests that need `codegraph.json` skip themselves
@@ -93,6 +97,9 @@ retrievers.
   code and, by decision (D-27), in model: A is the small-model RAG baseline (`OPENAI_MODEL`, gpt-4.1-mini),
   B runs on `OPENAI_AGENT_MODEL` (gpt-4.1). Always name the model when reporting results. Nothing else may
   help one approach and not the other.
+- A sandbox case's `full` phase must pass every test before the case is used. Write patches with `git diff` from
+  the repo root, against a fresh clone of the bundle. Version bumps come from `releases` in `case.json`, not from the patches.
+- Never point the host tier at model-written patches; it runs outside the container (D-29).
 - Every LLM run is saved as a `RunRecord`-shaped JSON in `data/runs/`, recording latency, tokens,
   requests, tool calls, `unknown_files` and any error. The evals depend on it.
 - Use `temperature=0` for anything that gets evaluated.
@@ -102,7 +109,7 @@ retrievers.
 - C# in `ingestion/` must build with zero warnings. If you change the id scheme or the JSON shape,
   update `cda/graph.py` and its tests in the same change.
 
-## Status (2026-12-05)
+## Status (2026-12-08)
 
 Done:
 
@@ -111,12 +118,13 @@ Done:
 - Roslyn ingestion, the graph and the vector index
 - the inspector UI, including a Runs tab that runs A or B and shows saved runs (B with its tool calls)
 - Approach A
+- The sandbox (D-29), with one case (`rename-orderid`) that reproduces the manual check
 - Approach B on gpt-4.1 with a 12-call budget (D-27) and data-flow graph notes (D-28): runs take 20-32 s.
   Finds both real breakpoints of the OrderId rename, and gave the reference answer on the buyer request
   in one of two runs; see O-3
 
 Next:
 
-1. Improve B (O-3).
-2. Build the eval set and the Docker sandbox.
+1. Build the eval set (more cases) and the scorer that compares run records with sandbox results.
+2. Improve B (O-3), measured on the eval set.
 3. Update the design doc.

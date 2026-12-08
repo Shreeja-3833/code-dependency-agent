@@ -12,7 +12,7 @@ Rules for working in the repo are in [AGENTS.md](AGENTS.md); why things are the 
 | Path | What |
 | --- | --- |
 | `ingestion/` | C# Roslyn tool: extracts symbols, cross-repo references, test coverage |
-| `cda/` | Python: graph + vector index, RAG baseline (A), agent (B), run records, inspector UI. Next: sandbox, evals |
+| `cda/` | Python: graph + vector index, RAG baseline (A), agent (B), run records, sandbox, inspector UI. Next: evals |
 | `data/` | eShop split into 3 repos + generated indexes (git-ignored) |
 | `tests/` | pytest |
 
@@ -103,3 +103,19 @@ overview (`cda/prompts.py`). Runs are saved to `data/runs/` with the full tool l
 
 A runs on the smaller model on purpose, as the baseline; comparing both on the same model comes later
 (DECISIONS.md, D-27). Runs of B take about 20 to 32 s.
+
+## Sandbox: ground truth
+
+```sh
+.venv/bin/python -m cda.sandbox warm                          # once: SDK image + offline NuGet cache
+.venv/bin/python -m cda.sandbox run evals/cases/rename-orderid
+```
+
+A case (`evals/cases/<id>/`) is a request plus patches: `core/` (the change) and `fix/` (the edits that make
+everything pass again). The sandbox clones fresh copies of the repos from `fixtures/` and applies the patches. It then
+bumps and packs the published package and bumps each consumer's pin. Phase `core` runs only the change: what fails to
+compile and which tests fail is the ground truth for breakpoints. Phase `full` adds the fixes and must pass.
+
+Unit and contract tests build and run in a container with no network, as a non-root user, under CPU, memory and time
+limits. The functional tests start Postgres through Aspire, so they run on the host (DECISIONS.md, D-29). Results are
+saved to `data/sandbox/results/`.

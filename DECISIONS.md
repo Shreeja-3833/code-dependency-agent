@@ -264,6 +264,37 @@ whole), latency is 20-32 s.
 
 ---
 
+## Validation
+
+### D-29 · A two-tier sandbox gives the ground truth · 2026-12-08 · Accepted (user's choice of tiers)
+`cda/sandbox.py` applies a reference change, written as patches, to fresh copies of the three repos (cloned from
+`fixtures/`). It then releases the change the way AGENTS.md describes: bump `<Version>`, pack into the copy's
+feed, bump each consumer's pin. After that it builds and tests.
+- **A case** (`evals/cases/<id>/`) is `case.json` (request, `releases: {package: version}`) plus `core/<repo>.patch`
+  (the change) and `fix/<repo>.patch` (the follow-up edits).
+- **Two phases:** `core` applies only the change, and what fails is the ground truth for breakpoints. `full` adds the
+  fixes and must pass completely, which proves the reference change is right.
+- **Tier 1, container** (`mcr.microsoft.com/dotnet/sdk:11.0`): pack, build every project, then unit and contract tests.
+  `--network none`, non-root, read-only root, no capabilities, `no-new-privileges`, CPU/memory/pids limits and a
+  timeout per step. The NuGet cache is filled once by `python -m cda.sandbox warm`.
+- **Tier 2, host:** the functional tests (38 Catalog, 10 Ordering). They start Postgres through Aspire, which needs a
+  Docker daemon. Aspire's build targets also fetch the Aspire CLI bundle from nuget.org, so these projects can neither
+  build nor run in the offline container. They run on the same copy, with their own NuGet cache
+  (`data/sandbox/nuget-host`) and without the `OPENAI_*` variables.
+- Each run is saved to `data/sandbox/results/`, with compile errors and failed tests parsed from the build output and
+  TRX reports, and a `breakpoints` list for the evals.
+
+**Alternatives:** mount the Docker socket into one container (simple, but the container controls host Docker), lock the
+container down and skip the functional tests (breakpoints that only show against a database are never seen), or run
+everything on the host (no isolation).
+**Why:** everything except the database-backed tests runs isolated. Tier 2 only ever runs patches we wrote
+ourselves, never model output.
+**First result** (`rename-orderid`): the `core` phase found exactly the two breakpoints of the manual check (CS1061 in
+Ordering's `OrderStockConfirmedIntegrationEventHandler`, and `ContractSurfaceTests.Public_surface_matches_approved_snapshot`).
+The `full` phase passed 106 of 106 tests. About 35-45 s per phase.
+
+---
+
 ## Process
 
 ### D-22 · Commit only when the user asks · 2026-12-01 · Accepted

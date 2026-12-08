@@ -1,0 +1,8 @@
+{
+  "id": "rename-orderid",
+  "request": "Rename the OrderId property to OrderNumber on OrderStockConfirmedIntegrationEvent",
+  "releases": {
+    "eShop.Catalog.Contracts": "1.0.1"
+  },
+  "notes": "core: the contract edit in catalog. fix: Ordering's handler reads the new name; the contracts repo approves the new public surface. Catalog's own handler passes the value positionally and needs no change."
+}

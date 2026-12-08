@@ -1,6 +1,6 @@
 {
   "id": "rename-orderid",
-  "request": "Rename the OrderId property to OrderNumber on OrderStockConfirmedIntegrationEvent",
+  "request": "Rename the OrderId property to OrderNumber on the integration event Catalog publishes when an order's stock is confirmed",
   "releases": {
     "eShop.Catalog.Contracts": "1.0.1"
   },

@@ -12,7 +12,7 @@ Rules for working in the repo are in [AGENTS.md](AGENTS.md); why things are the 
 | Path | What |
 | --- | --- |
 | `ingestion/` | C# Roslyn tool: extracts symbols, cross-repo references, test coverage |
-| `cda/` | Python: graph + vector index, RAG baseline (A), agent (B), run records, sandbox, inspector UI. Next: evals |
+| `cda/` | Python: graph + vector index, RAG baseline (A), agent (B), run records, sandbox, scorer, inspector UI. Next: more eval cases |
 | `data/` | eShop split into 3 repos + generated indexes (git-ignored) |
 | `tests/` | pytest |
 
@@ -119,3 +119,14 @@ compile and which tests fail is the ground truth for breakpoints. Phase `full` a
 Unit and contract tests build and run in a container with no network, as a non-root user, under CPU, memory and time
 limits. The functional tests start Postgres through Aspire, so they run on the host (DECISIONS.md, D-29). Results are
 saved to `data/sandbox/results/`.
+
+## Scoring
+
+```sh
+.venv/bin/python -m cda.score
+```
+
+Matches each saved run of A or B to its case by the request text, and compares the run with the sandbox's answer key:
+`files_to_change` against the files the full reference change touched, and `breakpoints` against what failed in the
+core phase. It prints precision and recall per run and per approach, and saves the report to `data/scores/`
+(DECISIONS.md, D-30).

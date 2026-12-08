@@ -293,6 +293,30 @@ ourselves, never model output.
 Ordering's `OrderStockConfirmedIntegrationEventHandler`, and `ContractSurfaceTests.Public_surface_matches_approved_snapshot`).
 The `full` phase passed 106 of 106 tests. About 35-45 s per phase.
 
+### D-30 · Scoring rules · 2026-12-08 · Accepted
+`cda/score.py` compares every saved run (`data/runs/`) with its case's answer key, and saves a report to `data/scores/`.
+- **Matching:** a run belongs to a case when its request text is the case's `request` (whitespace and case ignored).
+  The `rename-orderid` request was changed to the wording the saved runs used.
+- **Key:** breakpoints come from the newest `core` result; files to change come from the newest `full` result, which
+  must have passed. A case without both is skipped and the reason is printed.
+- **Files:** precision and recall of `files_to_change` against every file the reference change touched, and again for
+  code files only: without the publisher's `.csproj` and the consumers' `Directory.Packages.props`, which the release
+  step edits. No run fills `package_bumps`; the models name the release files instead, so the file score covers releases.
+- **Breakpoints:** a prediction is a hit when, in the same repo, it names a file that failed to compile, or a failing
+  test (`Class.Method` in its symbol, or the file that declares the test class). A prediction inside a test project
+  that could not be built in the core phase is **unverifiable**: it is left out of precision. Runtime breakpoints that no
+  test catches cannot be seen by the sandbox, so they count as extra.
+- Not scored yet: covering tests, and the workflow (planned as LLM as judge).
+
+**Why:** file-level matching is what the compiler reports. Test names are matched as `Class.Method` because that is
+how the plan names tests. Unbuildable test projects say nothing about whether their tests would fail.
+**First result** (`rename-orderid`; A on gpt-4.1-mini, B on gpt-4.1):
+
+| Approach | Runs | Files P/R | Code files P/R | Breakpoints P/R |
+| --- | --- | --- | --- | --- |
+| A, gpt-4.1-mini, k=12 | 1 | 1.00 / 0.17 | 1.00 / 0.33 | 0.00 / 0.00 |
+| B, gpt-4.1, budget 12 | 2 | 0.71 / 0.83 | 0.57 / 0.83 | 0.58 / 1.00 |
+
 ---
 
 ## Process

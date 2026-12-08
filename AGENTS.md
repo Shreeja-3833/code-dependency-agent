@@ -32,6 +32,7 @@ Ground truth comes from the sandbox (`cda/sandbox.py`): it applies a reference c
 | `cda/rag_baseline.py` | Approach A |
 | `cda/agent.py` | Approach B: 8 tools, graph notes on looked-up and read types, tool budget, repeat detection, one reminder to check impact |
 | `cda/sandbox.py` | Ground truth: apply a case's patches, release, build and test (container tier + host tier for functional tests) → `data/sandbox/results/` |
+| `cda/score.py` | Scores saved runs against the sandbox's answer key (D-30) → `data/scores/` |
 | `evals/cases/` | Eval cases: `case.json` plus `core/` and `fix/` patches per repo |
 | `cda/runs.py` | `RunRecord`, `check_paths`, saving runs to `data/runs/` (shared by A and B) |
 | `cda/ui/` | Local inspector UI (stdlib `http.server`, binds 127.0.0.1:8765 only) |
@@ -56,6 +57,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m cda.ui                         # http://127.0.0.1:8765
 .venv/bin/python -m cda.sandbox warm               # once: pull the SDK image, fill the offline NuGet cache (Docker needed)
 .venv/bin/python -m cda.sandbox run evals/cases/<id> [--phase core|full|both] [--skip-host] [--keep]
+.venv/bin/python -m cda.score [--case <id>] [--no-save]
 ```
 
 Use `.venv/bin/python` and not the system Python. Tests that need `codegraph.json` skip themselves
@@ -97,6 +99,7 @@ retrievers.
   code and, by decision (D-27), in model: A is the small-model RAG baseline (`OPENAI_MODEL`, gpt-4.1-mini),
   B runs on `OPENAI_AGENT_MODEL` (gpt-4.1). Always name the model when reporting results. Nothing else may
   help one approach and not the other.
+- A case's `request` must be the exact text A and B are run with: that is how the scorer finds their runs.
 - A sandbox case's `full` phase must pass every test before the case is used. Write patches with `git diff` from
   the repo root, against a fresh clone of the bundle. Version bumps come from `releases` in `case.json`, not from the patches.
 - Never point the host tier at model-written patches; it runs outside the container (D-29).
@@ -119,12 +122,13 @@ Done:
 - the inspector UI, including a Runs tab that runs A or B and shows saved runs (B with its tool calls)
 - Approach A
 - The sandbox (D-29), with one case (`rename-orderid`) that reproduces the manual check
+- The scorer (D-30): files and breakpoints precision/recall per run and per approach
 - Approach B on gpt-4.1 with a 12-call budget (D-27) and data-flow graph notes (D-28): runs take 20-32 s.
   Finds both real breakpoints of the OrderId rename, and gave the reference answer on the buyer request
   in one of two runs; see O-3
 
 Next:
 
-1. Build the eval set (more cases) and the scorer that compares run records with sandbox results.
+1. Build the eval set (more cases).
 2. Improve B (O-3), measured on the eval set.
 3. Update the design doc.

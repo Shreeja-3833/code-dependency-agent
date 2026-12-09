@@ -331,6 +331,54 @@ how the plan names tests. Unbuildable test projects say nothing about whether th
 
 **Why:** the user runs the pipelines with their own wording, so text matching would leave most runs unscored.
 
+### D-32 · Accuracy: correct over everything either side named · 2026-12-09 · Accepted (weights: see O-4)
+The scorer has no true negatives (no list of files that should stay untouched), so plain accuracy cannot be computed.
+- **Per part:** `accuracy = correct / (correct + extra + missed)` (the Jaccard index), for breakpoints and for code
+  files. It is 100% only for an exact match, and an empty prediction of an empty key counts as exact.
+  Unverifiable breakpoints are left out, as in precision.
+- **Per run:** the mean of breakpoint accuracy and code-file accuracy. Release files are left out because the
+  package bumps are mechanical.
+- Shown as a percentage: the first card of each run in the Scorer tab, a column in its averages table, and `acc` in
+  the CLI report.
+- **"Score latest run"** in the Scorer tab re-reads runs, links and sandbox results from disk for the selected case,
+  opens each column on the newest run of A and of B, and says which runs it scored.
+
+**Why:** the user asked for one accuracy figure. Every false alarm and every miss lowers it, which matches how a plan
+is used. Precision and recall stay next to it, to show which way a run is wrong.
+
+### D-33 · How eval cases are written; the eval set · 2026-12-09 · Accepted
+- **`core`** is the change the request asks for. For a contract change it is only the contract edit in the
+  publishing repo (as in `rename-orderid`). **`fix`** is everything else the full change needs: consumers, tests, EF
+  migrations and the model snapshot, the OpenAPI documents that building Catalog.API rewrites.
+- **No file renames in patches:** `git diff --name-only` lists only a renamed file's new path, so a plan that names
+  the existing file would score as wrong. A type rename keeps its file name.
+- **A trap case** (`"kind": "trap"`) may have no patches: the right answer is no change. Its key is empty, so a plan
+  that names nothing scores 100% and anything else scores 0%. Whether the plan explains why is read by hand.
+- **Purely additive cases** break nothing, so they score files only.
+- **Checked without the sandbox** (the coding agent does not start sandbox runs): core, then fix, applied to fresh
+  clones, released, built (both APIs and both functional test projects), and the contract and Ordering unit tests run.
+  Functional tests are only compiled. `notes` records the breakpoints expected; the sandbox decides.
+
+| Case | Request (short) | Repos | Core breakpoints (sandbox, or expected) |
+| --- | --- | --- | --- |
+| `rename-orderid` | Rename `OrderId` on the stock-confirmed event | catalog → ordering, contracts | Ordering handler CS1061; contract surface snapshot |
+| `buyer-contact` | Buyer phone and email on `OrderStartedDomainEvent`, validated | ordering | CS7036 in `Order.cs` |
+| `rename-picturefilename` | Rename `PictureFileName` to `ImgFileName` | catalog | `CatalogApi.cs`, `CatalogContextSeed.cs` |
+| `rename-paid-event` | Rename the Paid integration event | ordering → catalog, contracts | Catalog Paid handler, Ordering Paid domain handler, `RoundTripTests.cs` (CS0246) |
+| `filter-orders-by-status` | `GET /api/orders?status=` | ordering | `OrdersWebApiTest.cs` CS7036 |
+| `restock-on-cancel` | Restock Catalog on cancel (trap) | none | none: the right answer is no change |
+| `cache-catalog-prices` | Ordering caches catalog prices, refuses outdated ones | ordering, contracts | expected: `NewOrderCommandHandlerTest.cs` CS7036; maybe Ordering functional tests (no migration) |
+| `reorder-past-order` | `POST /api/orders/{id}/reorder` | ordering | expected: none (additive) |
+| `digital-only-orders` | `IsDigital` catalog types; digital-only orders complete on payment | catalog → ordering, contracts | expected: Catalog stock-check handler and `RoundTripTests.cs` CS7036; Ordering does not break |
+| `unknown-product-rejected` | Unknown product counts as out of stock | catalog | expected: none (no test covers it) |
+| `validate-create-item` | `CreateItem` returns 409/400 for bad input | catalog | expected: Catalog functional test `AddCatalogItem` (second API version) |
+
+The first six have sandbox keys, and the sandbox found exactly the breakpoints checked locally. The last five are not
+yet run.
+**Why:** the user chose the categories (cross-repo contracts, contract tests, data cached across services, a new
+API, a filter, a toggle driven by data, invalid and duplicate data, code that exists but is unused). The cases
+differ in shape so B can be measured on more than renames.
+
 ---
 
 ## Process
@@ -363,3 +411,13 @@ The contracts README mentions the snapshot tests, which helps both approaches.
 - A stronger model for both A and B (keeps the comparison fair, costs more per run).
 - A shared rule in `BASE_INSTRUCTIONS` about where data must live to be stored (helps A and B alike).
 - Accept it, and measure it in the evals with a "request names the wrong place" category.
+- Before answering, look up the status guards of each aggregate the change depends on (which states a method refuses).
+
+**Evidence (2026-12-09):** on the trap `restock-on-cancel`, B (gpt-4.1) planned the restock: extend the Cancelled event
+with items, handle it in Catalog with `AddStock`. It did not notice that Catalog only removes stock when an order is
+Paid and that `Order.SetCancelledStatus` refuses Paid orders, so the restock would add stock that was never removed.
+B follows how the code connects, but not the business rules on those connections.
+
+### O-4 · How to weight breakpoints and files in overall accuracy? · Open
+D-32 weights them equally. Breakpoints are the main output of impact analysis, so the user may prefer e.g. 70/30.
+

@@ -32,8 +32,8 @@ Ground truth comes from the sandbox (`cda/sandbox.py`): it applies a reference c
 | `cda/rag_baseline.py` | Approach A |
 | `cda/agent.py` | Approach B: 8 tools, graph notes on looked-up and read types, tool budget, repeat detection, one reminder to check impact |
 | `cda/sandbox.py` | Ground truth: apply a case's patches, release, build and test (container tier + host tier for functional tests) → `data/sandbox/results/` |
-| `cda/score.py` | Scores saved runs against the sandbox's answer key (D-30) → `data/scores/` |
-| `evals/cases/` | Eval cases: `case.json` plus `core/` and `fix/` patches per repo |
+| `cda/score.py` | Scores saved runs against the sandbox's answer key: precision, recall and accuracy (D-30, D-32) → `data/scores/` |
+| `evals/cases/` | Eval cases (11, listed in D-33): `case.json` plus `core/` and `fix/` patches per repo |
 | `cda/runs.py` | `RunRecord`, `check_paths`, saving runs to `data/runs/` (shared by A and B) |
 | `cda/ui/` | Local inspector UI (stdlib `http.server`, binds 127.0.0.1:8765 only): ingestion, runs of A/B, Sandbox and Scorer tabs |
 | `ingestion/CodeGraph/` | C# Roslyn extractor (net11.0, warnings are errors) → `data/index/codegraph.json` |
@@ -104,6 +104,18 @@ retrievers.
 - Coding agents add cases but do not start sandbox runs; the user starts them (Sandbox tab or CLI).
 - A sandbox case's `full` phase must pass every test before the case is used. Write patches with `git diff` from
   the repo root, against a fresh clone of the bundle. Version bumps come from `releases` in `case.json`, not from the patches.
+- Writing a case (D-33):
+  - `core` is the change the request asks for (for a contract change, only the contract edit in the publishing repo);
+    `fix` is everything else the full change needs: consumers, tests, migrations, regenerated files.
+  - Do not rename files in a patch: the sandbox lists only a renamed file's new path, which no plan can name.
+    Rename the type and keep the file.
+  - Generated files go in `fix`: the OpenAPI documents that building Catalog.API rewrites, EF migrations and the model
+    snapshot. `dotnet-ef` names the class `_<timestamp>_<Name>`: rename it to `<Name>`, and keep the namespace the
+    other migrations in that project use. Catalog.API has no EF Design package: add it only while generating, never in the patch.
+  - Check a case without the sandbox: apply core, then fix, to fresh clones; release; build Catalog.API, Ordering.API and
+    both functional test projects; run the contract tests and Ordering's unit tests. Functional tests are only compiled;
+    the sandbox's `full` phase proves them. Write the breakpoints you expect in `notes` and say the sandbox decides.
+  - A trap case (`"kind": "trap"`) may have no patches: its correct answer is no change.
 - Never point the host tier at model-written patches; it runs outside the container (D-29).
 - Every LLM run is saved as a `RunRecord`-shaped JSON in `data/runs/`, recording latency, tokens,
   requests, tool calls, `unknown_files` and any error. The evals depend on it.
@@ -114,24 +126,29 @@ retrievers.
 - C# in `ingestion/` must build with zero warnings. If you change the id scheme or the JSON shape,
   update `cda/graph.py` and its tests in the same change.
 
-## Status (2026-12-08)
+## Status (2026-12-09)
 
 Done:
 
 - the split
 - bundles and bootstrap
 - Roslyn ingestion, the graph and the vector index
-- the inspector UI, including a Runs tab that runs A or B and shows saved runs (B with its tool calls)
+- the inspector UI: Runs (A or B, saved runs, B's tool calls), Sandbox and Scorer tabs (D-31)
 - Approach A
-- The sandbox (D-29), with three cases: `rename-orderid` (contract change across repos), `buyer-contact` and `rename-picturefilename` (internal changes with an EF migration)
-- The scorer (D-30): files and breakpoints precision/recall per run and per approach; runs linked to cases by `case_id`
-- Sandbox and Scorer tabs in the UI (D-31)
-- Approach B on gpt-4.1 with a 12-call budget (D-27) and data-flow graph notes (D-28): runs take 20-32 s.
-  Finds both real breakpoints of the OrderId rename, and gave the reference answer on the buyer request
-  in one of two runs; see O-3
+- The sandbox (D-29)
+- The scorer (D-30): precision and recall per run and per approach, plus accuracy (D-32); a "Score latest run" button
+- Approach B on gpt-4.1 with a 12-call budget (D-27) and data-flow graph notes (D-28): runs take 20-32 s
+- The eval set: 11 cases (D-33). Six have sandbox answer keys (`rename-orderid`, `buyer-contact`,
+  `rename-picturefilename`, `rename-paid-event`, `filter-orders-by-status`, `restock-on-cancel`); five are written and
+  checked locally but not yet run in the sandbox (`cache-catalog-prices`, `reorder-past-order`, `digital-only-orders`,
+  `unknown-product-rejected`, `validate-create-item`)
+- First B results on the new cases (gpt-4.1, one run each): `rename-paid-event` 55% accuracy (2 of 3 breakpoints),
+  `filter-orders-by-status` 40% (all files, but missed the unit test that stops compiling), `restock-on-cancel` 0%
+  (planned the restock without noticing that a paid order cannot be cancelled; see O-3)
 
 Next:
 
-1. Build the eval set (more cases).
-2. Improve B (O-3), measured on the eval set.
-3. Update the design doc.
+1. The user runs the five remaining cases in the sandbox, then A and B on every case.
+2. Split the cases into dev and test before tuning B, so the reported numbers are not tuned to the cases.
+3. Improve B (O-3), measured on the eval set.
+4. Update the design doc.

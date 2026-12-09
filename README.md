@@ -121,6 +121,16 @@ Unit and contract tests build and run in a container with no network, as a non-r
 limits. The functional tests start Postgres through Aspire, so they run on the host (DECISIONS.md, D-29). Results are
 saved to `data/sandbox/results/`.
 
+## Eval cases
+
+`evals/cases/` holds 11 cases, chosen to differ in shape: contract changes across repos (`rename-orderid`,
+`rename-paid-event`, `digital-only-orders`), changes inside one service with an EF migration (`buyer-contact`,
+`rename-picturefilename`), a filter (`filter-orders-by-status`), a new API (`reorder-past-order`), catalog data cached
+in Ordering (`cache-catalog-prices`), invalid and duplicate data (`unknown-product-rejected`, `validate-create-item`)
+and a trap whose right answer is no change (`restock-on-cancel`). DECISIONS.md, D-33, lists them with their
+breakpoints and the rules for writing a case. Each `case.json` has `notes` on what the reference change does and what
+it breaks.
+
 ## Scoring
 
 ```sh
@@ -130,5 +140,8 @@ saved to `data/sandbox/results/`.
 Matches each saved run of A or B to its case (by the `case_id` set with `--case`, in the Runs tab, or with
 `python -m cda.score link <run> <case>`; otherwise by exact request text), and compares the run with the sandbox's answer key:
 `files_to_change` against the files the full reference change touched, and `breakpoints` against what failed in the
-core phase. It prints precision and recall per run and per approach, and saves the report to `data/scores/`
+core phase. It prints precision, recall and accuracy per run and per approach, and saves the report to `data/scores/`
 (DECISIONS.md, D-30).
+
+Accuracy is correct ÷ (correct + extra + missed), for breakpoints and for code files; a run's accuracy is the mean of
+the two (D-32). In the Scorer tab, pick a case and press **Score latest run** to score its newest run of A and of B.

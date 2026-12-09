@@ -62,9 +62,12 @@ class CodeGraph:
             for node in matches:
                 self.g.add_edge(call["caller"], node, kind="http_calls", count=1)
         self._members: dict[str, list[str]] = {}
+        self._by_file: dict[tuple[str, str], list[str]] = {}
         for s in doc["symbols"]:
             if s["container"]:
                 self._members.setdefault(s["container"], []).append(s["id"])
+            if s.get("file"):
+                self._by_file.setdefault((s["repo"], s["file"]), []).append(s["id"])
 
     @classmethod
     def load(cls, path: str | Path) -> "CodeGraph":
@@ -83,6 +86,15 @@ class CodeGraph:
                 and (t in a["name"].lower() or t in a["display"].lower())]
         hits.sort(key=lambda n: (self.g.nodes[n]["name"].lower() != t, len(self.g.nodes[n]["display"])))
         return hits[:limit]
+
+    def symbols_in_file(self, repo: str, file: str) -> list[str]:
+        """Symbols declared in a repo-relative file (types and their members)."""
+        return list(self._by_file.get((repo, file), []))
+
+    def file_of(self, node: str) -> tuple[str, str] | None:
+        """(repo, file) that declares a symbol; None for endpoints and symbols without a file."""
+        a = self.g.nodes[node] if node in self.g else {}
+        return (a["repo"], a["file"]) if a.get("type") == "symbol" and a.get("file") else None
 
     def members(self, type_id: str) -> list[str]:
         """Members of a type, including nested types' members."""

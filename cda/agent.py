@@ -29,6 +29,7 @@ from pydantic_ai.usage import UsageLimits
 from cda import runs
 from cda.config import get_settings
 from cda.graph import CodeGraph, Hit
+from cda.guards import OUTPUT_RETRIES, AnswerChecks
 from cda.ingest import CODEGRAPH_JSON
 from cda.prompts import BASE_INSTRUCTIONS, REPOS_DIR, known_file, system_overview, wrap_request
 from cda.rag_baseline import print_record
@@ -74,6 +75,7 @@ class Deps:
     impact_checked: bool = False                                 # dependents or covering_tests was used
     noted: set[str] = field(default_factory=set)                 # types whose graph notes were already shown
     reminded: bool = False                                       # the one reminder to check impact was sent
+    checks: AnswerChecks | None = None                           # shared answer checks (cda/guards.py)
 
 
 # ------------------------------------------------------------------ helpers
@@ -451,12 +453,18 @@ def check_impact_was_traced(ctx: RunContext[Deps], plan: ImpactPlan) -> ImpactPl
     return plan
 
 
+def check_answer(ctx: RunContext[Deps], plan: ImpactPlan) -> ImpactPlan:
+    """Output validator: the answer checks A gets too (paths, package bumps)."""
+    return ctx.deps.checks(plan) if ctx.deps.checks else plan
+
+
 def build_agent(model: Model | str, doc: dict, max_tool_calls: int) -> Agent[Deps, ImpactPlan]:
     agent = Agent(model, output_type=ImpactPlan, deps_type=Deps, tools=TOOLS,
                   instructions=BASE_INSTRUCTIONS + "\n" + system_overview(doc) + "\n"
                   + AGENT_INSTRUCTIONS.format(max_tool_calls=max_tool_calls),
-                  model_settings={"temperature": 0})
+                  model_settings={"temperature": 0}, retries=OUTPUT_RETRIES)
     agent.output_validator(check_impact_was_traced)
+    agent.output_validator(check_answer)
     return agent
 
 
@@ -487,7 +495,7 @@ def run(request: str, model: Model | str | None = None, max_tool_calls: int = DE
     doc = json.loads(CODEGRAPH_JSON.read_text())
     graph = graph or CodeGraph(doc)
     retriever = retriever or (lambda q, n, repo: search(q, k=n, repo=repo, settings=settings))
-    deps = Deps(graph=graph, retriever=retriever, max_tool_calls=max_tool_calls)
+    deps = Deps(graph=graph, retriever=retriever, max_tool_calls=max_tool_calls, checks=AnswerChecks(doc, graph))
     agent = build_agent(model, doc, max_tool_calls)
 
     started = datetime.now(timezone.utc)
@@ -507,6 +515,7 @@ def run(request: str, model: Model | str | None = None, max_tool_calls: int = DE
             record.input_tokens, record.output_tokens, record.requests = usage.input_tokens, usage.output_tokens, usage.requests
         except Exception as e:  # noqa: BLE001 - recorded for failure analysis
             record.error = f"{type(e).__name__}: {e}"
+    record.checks_sent = deps.checks.sent
     record.tool_log = tool_log(messages)
     record.tool_calls = len(record.tool_log)
     record.retrieved = list(deps.seen_chunks.values())

@@ -93,6 +93,7 @@ class Key:
     not_built: set[FileKey]            # (repo, test project) that could not be built in the core phase
     core_result: str
     full_result: str
+    packages: set[str] = field(default_factory=set)   # packages the reference change releases (bumped)
 
     def describe(self) -> dict:
         """The key as the page shows it."""
@@ -152,7 +153,8 @@ def load_key(case_path: Path, results_dir: Path | None = None, repos_dir: Path =
                changed_files={tuple(f.split("/", 1)) for f in full["changed_files"]},
                release_files=release_files, breakpoints=breakpoints,
                not_built={(p["repo"], p["project"]) for p in core["test_projects"] if p["status"] == "not_built"},
-               core_result=core_path.name, full_result=full_path.name)
+               core_result=core_path.name, full_result=full_path.name,
+               packages={rel["package"] for rel in full["releases"]})
 
 
 # ------------------------------------------------------------------ scoring one run
@@ -253,12 +255,15 @@ def score_run(run: dict, key: Key, run_name: str = "", matched_by: str = "case")
            "tool_calls": run["tool_calls"], "unknown_files": len(run.get("unknown_files") or []), "error": run.get("error")}
     plan = run.get("plan")
     if not plan:
-        row.update(files=None, code_files=None, breakpoints=None, accuracy=None)
+        row.update(files=None, code_files=None, breakpoints=None, bumps=None, accuracy=None)
     else:
         predicted = {(f["repo"], norm_path(f["file"])) for f in plan["files_to_change"]}
         row.update(files=score_files(predicted, key.changed_files),
                    code_files=score_files(predicted - key.release_files, key.changed_files - key.release_files),
                    breakpoints=score_breakpoints(plan["breakpoints"], key))
+        bumped = {b["package"] for s in plan["workflow"] for b in s.get("package_bumps", [])}
+        row["bumps"] = {"exact": bumped == key.packages, "extra": sorted(bumped - key.packages),
+                        "missed": sorted(key.packages - bumped)}
         row["accuracy"] = overall(row)
     row["summary"] = describe_run(row)
     return row
@@ -297,6 +302,7 @@ def summarize(rows: list[dict]) -> list[dict]:
                     "breakpoints_accuracy": avg("breakpoints", "accuracy"),
                     "code_files_accuracy": avg("code_files", "accuracy"),
                     "accuracy": round(mean(r["accuracy"] for r in ok), 3) if ok else None,
+                    "bumps_exact": round(mean(r["bumps"]["exact"] for r in ok), 3) if ok else None,
                     "latency_s": round(mean(r["latency_s"] for r in rs), 1),
                     "input_tokens": round(mean(r["input_tokens"] for r in rs))})
     return out

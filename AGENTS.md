@@ -36,6 +36,7 @@ Ground truth comes from the sandbox (`cda/sandbox.py`): it applies a reference c
 | `evals/cases/` | Eval cases (11, listed in D-33): `case.json` (with its `split`, dev or test, D-34) plus `core/` and `fix/` patches per repo |
 | `cda/evals.py` | Batch runs of A and/or B over a split, labelled with a `variant`, and a report comparing variants (D-34) |
 | `evals/RESULTS.md` | Tracked eval results, one section per variant, written by `cda.evals report --save` |
+| `cda/guards.py` | Answer checks: paths and package bumps for A and B (D-35); missed impact and unsupported breakpoints for B only (D-36). Each sends the plan back once |
 | `cda/runs.py` | `RunRecord`, `check_paths`, saving runs to `data/runs/` (shared by A and B) |
 | `cda/ui/` | Local inspector UI (stdlib `http.server`, binds 127.0.0.1:8765 only): ingestion, runs of A/B, Sandbox and Scorer tabs |
 | `ingestion/CodeGraph/` | C# Roslyn extractor (net11.0, warnings are errors) → `data/index/codegraph.json` |

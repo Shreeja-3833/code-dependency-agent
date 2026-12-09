@@ -34,6 +34,10 @@ Rules:
 - Plan the change where it takes effect. Data that has to be stored belongs on the entity that persists it, with its
   database mapping and a migration; events, commands and DTOs only carry it there. If the request names a place
   where changing only that would not achieve the request's goal, plan the change that does, and say why in assumptions.
+- Check that the situation the request relies on can actually happen, for example which states a method accepts or
+  refuses. If the code you were shown proves it cannot happen, or that the goal is already met, the right answer is
+  no change: leave files_to_change, workflow and breakpoints empty and explain why in summary and assumptions.
+  Otherwise plan the change.
 """
 
 

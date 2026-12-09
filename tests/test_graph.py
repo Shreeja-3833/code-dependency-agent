@@ -136,3 +136,10 @@ def test_real_graph_records_which_event_fields_reach_the_buyer():
     assert sorted(m.rsplit(".", 1)[-1] for m in flows[ctor]) == ["UserId", "UserName"]
     submitted = next(t for t in flows if "OrderStatusChangedToSubmittedIntegrationEvent.#ctor" in t)
     assert [m.rsplit(".", 1)[-1] for m in flows[submitted]] == ["Order"]   # not UserId/UserName
+
+
+def test_symbols_are_looked_up_by_file_and_back(graph):
+    in_file = graph.symbols_in_file("r", "f.cs")
+    assert "S|M:Handler.Handle" in in_file and graph.symbols_in_file("r", "missing.cs") == []
+    assert graph.file_of("S|M:Handler.Handle") == ("r", "f.cs")
+    assert graph.file_of(next(iter(graph.endpoints))) is None          # endpoints are not declared in a file

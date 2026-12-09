@@ -18,6 +18,7 @@ class FileChange(BaseModel):
     repo: Repo
     file: str = Field(description="Path relative to the repo root, e.g. src/Catalog.Contracts/IntegrationEvents/OrderStockConfirmedIntegrationEvent.cs")
     change: str = Field(description="What to change in this file, in one sentence")
+    new_file: bool = Field(False, description="True only for a file this change creates; it does not exist yet")
 
 
 class PackageBump(BaseModel):

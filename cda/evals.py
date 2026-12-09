@@ -90,6 +90,7 @@ def compare(report: score.Report, case_ids: set[str]) -> list[dict]:
                     "code_files_accuracy": avg("code_files_accuracy"),
                     "breakpoints_precision": avg("breakpoints_precision"), "breakpoints_recall": avg("breakpoints_recall"),
                     "code_files_precision": avg("code_files_precision"), "code_files_recall": avg("code_files_recall"),
+                    "bumps_exact": avg("bumps_exact"),
                     "latency_s": avg("latency_s"), "input_tokens": avg("input_tokens"),
                     "per_case": {r["case"]: r["accuracy"] for r in rows}})
     return out
@@ -104,12 +105,12 @@ def print_compare(rows: list[dict], case_ids: list[str], skipped: dict[str, str]
         print("No scored runs for these cases yet.")
         return
     print(f"\n{'approach':<6} {'model':<20} {'variant':<14} {'cases':>5} {'runs':>4} {'acc':>5} {'bp acc':>6} "
-          f"{'bp P/R':>11} {'code acc':>8} {'code P/R':>11} {'latency':>8} {'tokens in':>9}")
+          f"{'bp P/R':>11} {'code acc':>8} {'code P/R':>11} {'bumps':>5} {'latency':>8} {'tokens in':>9}")
     for r in rows:
         print(f"{r['approach']:<6} {r['model'][:20]:<20} {(r['variant'] or '-')[:14]:<14} {r['cases']:>5} "
               f"{r['runs']:>4} {f(r['accuracy'])} {f(r['breakpoints_accuracy']):>6} "
               f"{f(r['breakpoints_precision'])}/{f(r['breakpoints_recall'])} {f(r['code_files_accuracy']):>8} "
-              f"{f(r['code_files_precision'])}/{f(r['code_files_recall'])} {r['latency_s'] or 0:>7.1f}s {r['input_tokens'] or 0:>9.0f}")
+              f"{f(r['code_files_precision'])}/{f(r['code_files_recall'])} {f(r.get('bumps_exact'))} {r['latency_s'] or 0:>7.1f}s {r['input_tokens'] or 0:>9.0f}")
     print("\naccuracy per case:")
     print(f"{'':<42}" + "".join(f"{c[:14]:>15}" for c in case_ids))
     for r in rows:
@@ -141,14 +142,14 @@ def markdown_section(rows: list[dict], case_ids: list[str], variant: str, set_la
     if note:
         lines += ["", note.strip()]
     lines += ["", "| Approach | Model | Cases | Runs | Accuracy | Breakpoints acc | Breakpoints P / R | Code files acc | "
-                  "Code files P / R | Latency | Tokens in |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+                  "Code files P / R | Bumps right | Latency | Tokens in |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
         runs_ = f"{r['runs']}" + (f" ({r['failed']} failed)" if r["failed"] else "")
         lines.append(f"| {'A' if r['approach'] == 'rag' else 'B'} | `{r['model'].split(':')[-1]}` | {r['cases']} | {runs_} | "
                      f"**{_pct(r['accuracy'])}** | {_pct(r['breakpoints_accuracy'])} | "
                      f"{pr(r['breakpoints_precision'], r['breakpoints_recall'])} | {_pct(r['code_files_accuracy'])} | "
-                     f"{pr(r['code_files_precision'], r['code_files_recall'])} | {r['latency_s'] or 0:.0f} s | "
+                     f"{pr(r['code_files_precision'], r['code_files_recall'])} | {_pct(r.get('bumps_exact'))} | {r['latency_s'] or 0:.0f} s | "
                      f"{r['input_tokens'] or 0:,.0f} |")
     lines += ["", "Accuracy per case:", "",
               "| Case | " + " | ".join(f"{'A' if r['approach'] == 'rag' else 'B'}" for r in rows) + " |",

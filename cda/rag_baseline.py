@@ -20,6 +20,7 @@ from pydantic_ai.models import Model
 
 from cda import runs
 from cda.config import get_settings
+from cda.guards import OUTPUT_RETRIES, AnswerChecks
 from cda.ingest import CODEGRAPH_JSON
 from cda.prompts import BASE_INSTRUCTIONS, system_overview, wrap_request
 from cda.runs import RunRecord, check_paths
@@ -56,7 +57,12 @@ def run(request: str, k: int = DEFAULT_K, model: Model | str | None = None,
 
     agent = Agent(model, output_type=ImpactPlan,
                   instructions=BASE_INSTRUCTIONS + "\n" + system_overview(doc) + "\n" + RAG_INSTRUCTIONS,
-                  model_settings={"temperature": 0})
+                  model_settings={"temperature": 0}, retries=OUTPUT_RETRIES)
+    checks = AnswerChecks(doc)
+
+    @agent.output_validator
+    def check_answer(plan: ImpactPlan) -> ImpactPlan:
+        return checks(plan)
 
     started = datetime.now(timezone.utc)
     t0 = time.perf_counter()
@@ -76,6 +82,7 @@ def run(request: str, k: int = DEFAULT_K, model: Model | str | None = None,
         record.input_tokens, record.output_tokens, record.requests = usage.input_tokens, usage.output_tokens, usage.requests
     except Exception as e:  # noqa: BLE001 - recorded for failure analysis
         record.error = f"{type(e).__name__}: {e}"
+    record.checks_sent = checks.sent
     record.latency_s = round(time.perf_counter() - t0, 2)
 
     if save:

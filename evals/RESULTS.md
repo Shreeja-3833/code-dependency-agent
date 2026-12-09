@@ -4,6 +4,29 @@ Written by `python -m cda.evals report --save --variant <label>`, one section pe
 Saving a variant again replaces its section. Raw runs are in `data/runs/` (git-ignored); the scoring rules are in
 DECISIONS.md D-30 and D-32, the dev/test split in D-34. Accuracy is averaged per case first, then across cases.
 
+<!-- variant:rule set:dev -->
+## rule · dev · 2026-12-10
+
+Models: A `gpt-4.1-mini`, B `gpt-4.1`. Cases: 6.
+
+Shared rule: check the request's situation can happen (D-37), A and B
+
+| Approach | Model | Cases | Runs | Accuracy | Breakpoints acc | Breakpoints P / R | Code files acc | Code files P / R | Bumps right | Latency | Tokens in |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B | `gpt-4.1` | 6 | 18 | **38%** | 33% | 42% / 60% | 44% | 67% / 62% | 89% | 30 s | 88,927 |
+| A | `gpt-4.1-mini` | 6 | 18 | **25%** | 25% | 40% / 17% | 26% | 80% / 32% | 94% | 15 s | 7,368 |
+
+Accuracy per case:
+
+| Case | B | A |
+| --- | --- | --- |
+| `buyer-contact` | 28% | 9% |
+| `filter-orders-by-status` | 42% | 25% |
+| `rename-orderid` | 54% | 14% |
+| `rename-paid-event` | 61% | 31% |
+| `rename-picturefilename` | 46% | 40% |
+| `restock-on-cancel` | 0% | 33% |
+
 <!-- variant:fix_3-4 set:dev -->
 ## fix_3-4 · dev · 2026-12-10
 

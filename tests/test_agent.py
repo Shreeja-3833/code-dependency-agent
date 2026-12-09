@@ -17,6 +17,7 @@ needs_codegraph = pytest.mark.skipif(not CODEGRAPH_JSON.exists(), reason="run py
 
 EVENT_FILE = "src/Ordering.Domain/Events/OrderStartedDomainEvent.cs"
 BUYER_FILE = "src/Ordering.Domain/AggregatesModel/BuyerAggregate/Buyer.cs"
+ORDER_FILE = "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs"
 HANDLER = "ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler"
 HIT = SearchHit(chunk_id=f"Ordering.Domain|T:E@{EVENT_FILE}:7", symbol="Ordering.Domain|T:E", repo="ordering",
                 file=EVENT_FILE, start_line=7, end_line=11, kind="type", score=0.47,
@@ -174,11 +175,15 @@ def test_a_and_b_send_the_model_the_same_shared_instructions(graph, tmp_path, mo
 def scripted(info_calls):
     """A FunctionModel that makes the given tool calls on its first turn, then returns a plan."""
     plan = {"summary": "Store phone and email on Buyer.",
-            "files_to_change": [{"repo": "ordering", "file": BUYER_FILE, "change": "Add Phone and Email with validation."}],
+            "files_to_change": [{"repo": "ordering", "file": BUYER_FILE, "change": "Add Phone and Email with validation."},
+                                {"repo": "ordering", "file": EVENT_FILE, "change": "Add Phone and Email to OrderStartedDomainEvent."}],
             "workflow": [{"order": 1, "repo": "ordering", "action": "Edit Buyer and its EF mapping, add a migration.",
-                          "files": [BUYER_FILE], "package_bumps": []}],
-            "breakpoints": [{"repo": "ordering", "file": EVENT_FILE, "symbol": "OrderStartedDomainEvent",
-                             "kind": "compile", "reason": "New constructor parameters.", "covering_tests": []}],
+                          "files": [BUYER_FILE, EVENT_FILE], "package_bumps": []}],
+            "breakpoints": [{"repo": "ordering", "file": ORDER_FILE, "symbol": "Order",
+                             "kind": "compile", "reason": "Constructs the event without the new parameters.", "covering_tests": []},
+                            {"repo": "ordering", "file": "tests/Ordering.UnitTests/Domain/OrderAggregateTest.cs",
+                             "symbol": "OrderAggregateTest", "kind": "compile", "reason": "Constructs the event too.",
+                             "covering_tests": []}],
             "assumptions": []}
 
     def fn(messages, info: AgentInfo) -> ModelResponse:

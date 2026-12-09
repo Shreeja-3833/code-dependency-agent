@@ -58,7 +58,7 @@ def test_run_cases_links_labels_and_saves(cases, tmp_path, monkeypatch):
 def summary_row(case, variant, acc, runs_=1):
     metrics = dict.fromkeys(["files_precision", "files_recall", "code_files_precision", "code_files_recall",
                              "breakpoints_precision", "breakpoints_recall", "breakpoints_accuracy",
-                             "code_files_accuracy"], acc)
+                             "code_files_accuracy", "bumps_exact"], acc)
     return {"case": case, "approach": "agent", "model": "openai:gpt-4.1", "variant": variant, "runs": runs_,
             "failed": 0, "accuracy": acc, "latency_s": 20.0, "input_tokens": 1000, **metrics}
 
@@ -94,3 +94,19 @@ def test_results_md_sections_newest_first_and_replaced(tmp_path):
     assert text.count("<!-- variant:baseline set:dev -->") == 1 and "note-one" not in text and "note-two" in text
     assert text.index("variant:baseline") < text.index("variant:fix1")       # the newest save is on top
     assert "| B | `gpt-4.1` | 2 | 2 | **75%** |" in text and "| `d1` | 50% |" in text
+    assert "| 75% / 75% | 75% | 20 s |" in text                                # bumps right, then latency
+
+
+def test_bumps_are_scored_against_the_released_packages():
+    key = score.Key(case="c", request="r", changed_files=set(), release_files=set(), breakpoints=[], not_built=set(),
+                    core_result="", full_result="", packages={"eShop.Catalog.Contracts"})
+
+    def run(bumps):
+        return {"approach": "agent", "request": "r", "model": "m", "latency_s": 1, "input_tokens": 1, "output_tokens": 1,
+                "tool_calls": 1, "plan": {"files_to_change": [], "breakpoints": [], "workflow": [
+                    {"order": 1, "repo": "catalog", "action": "", "files": [],
+                     "package_bumps": [{"package": b, "from_version": "1", "to_version": "2"} for b in bumps]}]}}
+
+    assert score.score_run(run(["eShop.Catalog.Contracts"]), key)["bumps"] == {"exact": True, "extra": [], "missed": []}
+    wrong = score.score_run(run(["eShop.Ordering.Contracts"]), key)["bumps"]
+    assert wrong == {"exact": False, "extra": ["eShop.Ordering.Contracts"], "missed": ["eShop.Catalog.Contracts"]}

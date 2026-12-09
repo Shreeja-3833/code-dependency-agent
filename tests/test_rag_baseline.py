@@ -52,7 +52,8 @@ def test_run_records_plan_usage_and_unknown_paths(tmp_path, monkeypatch):
     assert seen["args"] == ("Rename OrderId", 5)
     assert record.error is None
     ImpactPlan.model_validate(record.plan)          # same schema the agent will return
-    assert record.tool_calls == 0 and record.requests == 1
+    assert record.tool_calls == 0 and record.requests == 2   # invented paths are sent back once (cda/guards.py)
+    assert len(record.checks_sent) == 1 and "does not exist" in record.checks_sent[0]
     assert record.retrieved[0]["file"] == HIT.file
     assert record.unknown_files                     # TestModel invents paths; they must be flagged
     saved = json.loads((tmp_path / record.saved_to.split("/")[-1]).read_text())

@@ -393,6 +393,58 @@ differ in shape so B can be measured on more than renames.
 
 **Why:** numbers measured on the cases B was tuned against would overstate it.
 
+
+### D-35 · Answer checks for A and B: paths and package bumps · 2026-12-10 · Accepted (user's choice)
+`cda/guards.py` checks every ImpactPlan before it is accepted. A check that finds problems sends the plan back once,
+with the reasons; problems found together go back in one message. A plan that still fails is accepted as it is and
+scored as it is: the checks never edit a plan.
+- **Paths:** every file must exist in the repos, unless the plan marks it `new_file` (a new field on `FileChange`).
+  Breakpoints must be existing files. Workflow files must exist or be new files from `files_to_change`.
+- **Package bumps, both ways:** a bump needs a changed file inside the project that publishes the package, and a
+  changed file inside such a project needs a bump. Only the two contracts packages can be bumped.
+- **Same for A and B:** both use only the plan and the project list from the system overview. Both now allow 3
+  output retries (B's impact reminder plus the two checks). Messages sent back are saved as `checks_sent`.
+- **Scored:** each run now records whether its bumps match the packages the reference change releases ("bumps
+  right"). Accuracy (D-32) is unchanged: bumps were never part of it.
+
+**Why:** on the dev baseline (`evals/RESULTS.md`), B left out the contract bump in 5 of 6 runs of the two contract
+renames and A in all 6, and both added bumps with no contract change. Most paths flagged as invented were new files
+or folders (`Migrations/`), so the path check is a guardrail more than a score fix.
+
+
+### D-36 · Graph checks on B's answer: missed impact and unsupported breakpoints · 2026-12-10 · Accepted (user's choice)
+Two more checks in `cda/guards.py`, run only for B (given the dependency graph; A has no graph, so A's checks stay
+D-35's two). Same rules as D-35: each sends the plan back once, and never edits it. B now allows 5 output retries.
+- **Missed impact:** the symbols a plan changes are the names in each file's change sentence that the file declares.
+  Files that use them in a way the change can break, and that the plan does not name, are listed back (at most 8):
+  code that constructs a changed type, code that calls or reads a changed member, and for a rename, removal or
+  deletion every reference. B decides for each: change it, list it as a breakpoint, or leave it out.
+- **Unsupported breakpoints:** a breakpoint in a file that no dependency path connects to the files the plan
+  changes.
+- **Measured before wiring, on the 36 saved dev runs of B (baseline and fix_1-2), offline:**
+
+| Rule | Fires in | Suggested | In the answer key |
+| --- | --- | --- | --- |
+| Every file using any symbol of a changed file | 36 runs | 300 files | 5 as breakpoints |
+| Names from the change sentence, breaking edges only (kept) | 17 runs | 33 files | 28 (5 breakpoints, 23 files the full change edits) |
+| Unsupported breakpoints (kept) | 3 runs | - | all flagged ones wrong |
+
+**Why:** breakpoint precision fell to 54% with D-35, and missed consumers are B's main failure. Most suggestions are
+files the full change edits, not core breakpoints: the core build stops at the first project that fails, so files
+further downstream never compile there. The message therefore says "needs a change or breaks" and lets B choose.
+
+
+### D-37 · Shared rule: check that the request's situation can happen · 2026-12-10 · Accepted (user's choice)
+One rule added to `BASE_INSTRUCTIONS`, so A and B get it alike: check that the situation the request relies on can
+actually happen (for example which states a method accepts or refuses). If the code shown proves it cannot, or that
+the goal is already met, answer no change (empty files, workflow and breakpoints) and explain why; otherwise plan
+the change. An empty plan passes every answer check (D-35, D-36).
+
+**Why:** on the trap `restock-on-cancel`, B planned the restock in every run (O-3): it followed how the code
+connects but not the status guard on `Order.SetCancelledStatus`. The risk is that both approaches give up on real
+changes, so the rule is measured on all dev cases, A and B, and reverted if the other cases lose more than the trap
+gains.
+
 ---
 
 ## Process

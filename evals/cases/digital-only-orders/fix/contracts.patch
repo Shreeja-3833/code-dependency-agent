@@ -1,0 +1,27 @@
+diff --git a/tests/Contracts.Tests/RoundTripTests.cs b/tests/Contracts.Tests/RoundTripTests.cs
+index 212672a..2b08a73 100644
+--- a/tests/Contracts.Tests/RoundTripTests.cs
++++ b/tests/Contracts.Tests/RoundTripTests.cs
+@@ -14,7 +14,7 @@ public class RoundTripTests
+     private static readonly Dictionary<string, IntegrationEvent> Samples = new IntegrationEvent[]
+     {
+         // eShop.Catalog.Contracts
+-        new OrderStockConfirmedIntegrationEvent(1),
++        new OrderStockConfirmedIntegrationEvent(1, true),
+         new OrderStockRejectedIntegrationEvent(1, [new ConfirmedOrderStockItem(10, false)]),
+         new ProductPriceChangedIntegrationEvent(10, 12.5m, 10m),
+         // eShop.Ordering.Contracts
+diff --git a/tests/Contracts.Tests/approved/eShop.Catalog.Contracts.approved.txt b/tests/Contracts.Tests/approved/eShop.Catalog.Contracts.approved.txt
+index 197c1a0..9dddb6c 100644
+--- a/tests/Contracts.Tests/approved/eShop.Catalog.Contracts.approved.txt
++++ b/tests/Contracts.Tests/approved/eShop.Catalog.Contracts.approved.txt
+@@ -3,7 +3,8 @@ record eShop.Catalog.Contracts.IntegrationEvents.ConfirmedOrderStockItem
+   Boolean HasStock { get; init; }
+   Int32 ProductId { get; init; }
+ record eShop.Catalog.Contracts.IntegrationEvents.OrderStockConfirmedIntegrationEvent : IntegrationEvent
+-  ctor(Int32 OrderId)
++  ctor(Int32 OrderId, Boolean IsDigitalOnly)
++  Boolean IsDigitalOnly { get; init; }
+   Int32 OrderId { get; init; }
+ record eShop.Catalog.Contracts.IntegrationEvents.OrderStockRejectedIntegrationEvent : IntegrationEvent
+   ctor(Int32 OrderId, List<ConfirmedOrderStockItem> OrderStockItems)

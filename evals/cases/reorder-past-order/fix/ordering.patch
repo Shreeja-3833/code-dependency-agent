@@ -1,0 +1,119 @@
+diff --git a/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs b/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
+index 47c061c..43a3b67 100644
+--- a/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
++++ b/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
+@@ -36,6 +36,41 @@ public class OrdersWebApiTest
+         Assert.IsInstanceOfType<Ok>(result.Result);
+     }
+ 
++    [TestMethod]
++    public async Task Reorder_sends_the_command_for_the_current_user()
++    {
++        // Arrange
++        _identityServiceMock.GetUserIdentity().Returns("user-1");
++        _mediatorMock.Send(Arg.Any<IdentifiedCommand<ReorderCommand, bool>>(), default)
++            .Returns(Task.FromResult(true));
++
++        // Act
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var result = await OrdersApi.ReorderAsync(Guid.NewGuid(), 1, new ReorderRequest("Alice", "token"), orderServices);
++
++        // Assert
++        Assert.IsInstanceOfType<Ok>(result.Result);
++        await _mediatorMock.Received(1).Send(
++            Arg.Is<IdentifiedCommand<ReorderCommand, bool>>(c => c.Command.OrderNumber == 1 && c.Command.UserId == "user-1"), default);
++    }
++
++    [TestMethod]
++    public async Task Reorder_bad_request_when_refused_or_without_request_id()
++    {
++        // Arrange
++        _mediatorMock.Send(Arg.Any<IdentifiedCommand<ReorderCommand, bool>>(), default)
++            .Returns(Task.FromResult(false));
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++
++        // Act
++        var refused = await OrdersApi.ReorderAsync(Guid.NewGuid(), 1, new ReorderRequest("Alice", "token"), orderServices);
++        var noRequestId = await OrdersApi.ReorderAsync(Guid.Empty, 1, new ReorderRequest("Alice", "token"), orderServices);
++
++        // Assert
++        Assert.IsInstanceOfType<BadRequest<string>>(refused.Result);
++        Assert.IsInstanceOfType<BadRequest<string>>(noRequestId.Result);
++    }
++
+     [TestMethod]
+     public async Task Cancel_order_bad_request()
+     {
+diff --git a/tests/Ordering.UnitTests/Application/ReorderCommandHandlerTest.cs b/tests/Ordering.UnitTests/Application/ReorderCommandHandlerTest.cs
+new file mode 100644
+index 0000000..86a0586
+--- /dev/null
++++ b/tests/Ordering.UnitTests/Application/ReorderCommandHandlerTest.cs
+@@ -0,0 +1,67 @@
++using eShop.Ordering.Domain.AggregatesModel.OrderAggregate;
++
++namespace eShop.Ordering.UnitTests.Application;
++
++[TestClass]
++public class ReorderCommandHandlerTest
++{
++    private const string UserId = "user-1";
++
++    private readonly IOrderRepository _orderRepositoryMock = Substitute.For<IOrderRepository>();
++    private readonly IBuyerRepository _buyerRepositoryMock = Substitute.For<IBuyerRepository>();
++    private readonly ILogger<ReorderCommandHandler> _loggerMock = Substitute.For<ILogger<ReorderCommandHandler>>();
++
++    private ReorderCommandHandler Handler() => new(_orderRepositoryMock, _buyerRepositoryMock, _loggerMock);
++
++    private static Order PreviousOrder(int? buyerId)
++    {
++        var order = new Order(UserId, "Alice", new Address("street", "city", "state", "country", "zip"), "token", buyerId);
++        order.AddOrderItem(10, "Boots", 50m, 0m, "boots.webp", 2);
++        order.AddOrderItem(11, "Jacket", 80m, 5m, "jacket.webp", 1);
++        return order;
++    }
++
++    [TestMethod]
++    public async Task Reorder_copies_items_and_address_into_a_new_order()
++    {
++        // A new Buyer has Id 0, so the earlier order belongs to buyer 0
++        _orderRepositoryMock.GetAsync(1).Returns(Task.FromResult(PreviousOrder(buyerId: 0)));
++        _buyerRepositoryMock.FindAsync(UserId).Returns(Task.FromResult(new Buyer(UserId, "Alice")));
++        _orderRepositoryMock.UnitOfWork.SaveEntitiesAsync(default).Returns(Task.FromResult(true));
++        Order added = null;
++        _orderRepositoryMock.Add(Arg.Do<Order>(o => added = o));
++
++        var result = await Handler().Handle(new ReorderCommand(1, UserId, "Alice", "token-2"), CancellationToken.None);
++
++        Assert.IsTrue(result);
++        Assert.IsNotNull(added);
++        Assert.AreEqual(OrderStatus.Submitted, added.OrderStatus);
++        Assert.AreEqual("street", added.Address.Street);
++        CollectionAssert.AreEqual(new[] { (10, 2, 50m), (11, 1, 80m) },
++            added.OrderItems.Select(i => (i.ProductId, i.Units, i.UnitPrice)).ToArray());
++    }
++
++    [TestMethod]
++    public async Task Reorder_of_another_buyers_order_is_refused()
++    {
++        _orderRepositoryMock.GetAsync(1).Returns(Task.FromResult(PreviousOrder(buyerId: 7)));
++        _buyerRepositoryMock.FindAsync(UserId).Returns(Task.FromResult(new Buyer(UserId, "Alice")));
++
++        var result = await Handler().Handle(new ReorderCommand(1, UserId, "Alice", "token-2"), CancellationToken.None);
++
++        Assert.IsFalse(result);
++        _orderRepositoryMock.DidNotReceive().Add(Arg.Any<Order>());
++    }
++
++    [TestMethod]
++    public async Task Reorder_of_a_missing_order_is_refused()
++    {
++        _orderRepositoryMock.GetAsync(1).Returns(Task.FromResult<Order>(null));
++        _buyerRepositoryMock.FindAsync(UserId).Returns(Task.FromResult(new Buyer(UserId, "Alice")));
++
++        var result = await Handler().Handle(new ReorderCommand(1, UserId, "Alice", "token-2"), CancellationToken.None);
++
++        Assert.IsFalse(result);
++        _orderRepositoryMock.DidNotReceive().Add(Arg.Any<Order>());
++    }
++}

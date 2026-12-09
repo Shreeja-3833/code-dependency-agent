@@ -1,0 +1,8 @@
+{
+  "id": "rename-paid-event",
+  "request": "Rename the integration event Ordering publishes when an order is paid from OrderStatusChangedToPaidIntegrationEvent to OrderPaidIntegrationEvent",
+  "releases": {
+    "eShop.Ordering.Contracts": "1.0.1"
+  },
+  "notes": "core: the type rename in Ordering.Contracts (the file keeps its name, so the files key names a file a plan can know). fix: Ordering's domain handler creates the new type; Catalog's handler and its AddSubscription take the new type (the handler class keeps its name); the contracts repo updates the RoundTrip sample, the SubscriptionTests event-name string and the approved surface. Expected core breakpoints (checked locally, the sandbox decides): compile errors in Catalog's OrderStatusChangedToPaidIntegrationEventHandler.cs, Ordering's OrderStatusChangedToPaidDomainEventHandler.cs and Contracts' RoundTripTests.cs; Contracts.Tests then does not build, so the string-based SubscriptionTests and the surface snapshot are not observed. RabbitMQ routes by type name, so Ordering and Catalog must deploy the rename together."
+}

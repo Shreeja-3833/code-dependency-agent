@@ -1,0 +1,82 @@
+diff --git a/src/Catalog.API/Catalog.API.json b/src/Catalog.API/Catalog.API.json
+index 3a439d6..1bf5979 100644
+--- a/src/Catalog.API/Catalog.API.json
++++ b/src/Catalog.API/Catalog.API.json
+@@ -489,6 +489,16 @@
+                 }
+               }
+             }
++          },
++          "409": {
++            "description": "Conflict",
++            "content": {
++              "application/problem+json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ProblemDetails"
++                }
++              }
++            }
+           }
+         }
+       },
+diff --git a/src/Catalog.API/Catalog.API_v2.json b/src/Catalog.API/Catalog.API_v2.json
+index c7979f2..5113e2a 100644
+--- a/src/Catalog.API/Catalog.API_v2.json
++++ b/src/Catalog.API/Catalog.API_v2.json
+@@ -557,6 +557,16 @@
+                 }
+               }
+             }
++          },
++          "409": {
++            "description": "Conflict",
++            "content": {
++              "application/problem+json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ProblemDetails"
++                }
++              }
++            }
+           }
+         }
+       },
+diff --git a/tests/Catalog.FunctionalTests/CatalogApiTests.cs b/tests/Catalog.FunctionalTests/CatalogApiTests.cs
+index 9046442..c5dd64b 100644
+--- a/tests/Catalog.FunctionalTests/CatalogApiTests.cs
++++ b/tests/Catalog.FunctionalTests/CatalogApiTests.cs
+@@ -405,7 +405,7 @@ public sealed class CatalogApiTests : IClassFixture<CatalogApiFixture>
+         };
+ 
+         // Act - 1
+-        var bodyContent = new CatalogItem("TestCatalog1") {
++        var bodyContent = new CatalogItem($"TestCatalog v{version}") {
+             Id = id,
+             Description = "Test catalog description 1",
+             Price = 11000.08m,
+@@ -504,4 +504,26 @@ public sealed class CatalogApiTests : IClassFixture<CatalogApiFixture>
+         Assert.Empty(result!.Data);
+         Assert.Equal(1000, result.PageIndex);
+     }
++
++    [Theory]
++    [InlineData(1.0)]
++    [InlineData(2.0)]
++    public async Task AddCatalogItemRejectsDuplicateAndInvalidItems(double version)
++    {
++        var httpClient = CreateHttpClient(new ApiVersion(version));
++        var cancellationToken = TestContext.Current.CancellationToken;
++        CatalogItem Item(string name, int typeId = 1, int brandId = 1, decimal price = 10m) =>
++            new(name) { CatalogTypeId = typeId, CatalogBrandId = brandId, Price = price, AvailableStock = 1 };
++
++        // A seeded item's name, in other casing
++        var duplicate = await httpClient.PostAsJsonAsync("/api/catalog/items", Item("wanderer black hiking boots"), cancellationToken);
++        var unknownType = await httpClient.PostAsJsonAsync("/api/catalog/items", Item($"Unknown type v{version}", typeId: 9999), cancellationToken);
++        var unknownBrand = await httpClient.PostAsJsonAsync("/api/catalog/items", Item($"Unknown brand v{version}", brandId: 9999), cancellationToken);
++        var negativePrice = await httpClient.PostAsJsonAsync("/api/catalog/items", Item($"Negative price v{version}", price: -1m), cancellationToken);
++
++        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
++        Assert.Equal(HttpStatusCode.BadRequest, unknownType.StatusCode);
++        Assert.Equal(HttpStatusCode.BadRequest, unknownBrand.StatusCode);
++        Assert.Equal(HttpStatusCode.BadRequest, negativePrice.StatusCode);
++    }
+ }

@@ -1,0 +1,54 @@
+diff --git a/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs b/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
+index 47c061c..dfd8af4 100644
+--- a/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
++++ b/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
+@@ -3,6 +3,7 @@
+ using Microsoft.AspNetCore.Http.HttpResults;
+ using eShop.Ordering.API.Application.Queries;
+ using Order = eShop.Ordering.API.Application.Queries.Order;
++using OrderStatus = eShop.Ordering.Domain.AggregatesModel.OrderAggregate.OrderStatus;
+ using NSubstitute.ExceptionExtensions;
+ 
+ [TestClass]
+@@ -91,17 +92,39 @@ public class OrdersWebApiTest
+         _identityServiceMock.GetUserIdentity()
+             .Returns(Guid.NewGuid().ToString());
+ 
+-        _orderQueriesMock.GetOrdersFromUserAsync(Guid.NewGuid().ToString())
++        _orderQueriesMock.GetOrdersFromUserAsync(Guid.NewGuid().ToString(), null)
+             .Returns(Task.FromResult(fakeDynamicResult));
+ 
+         // Act
+         var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
+-        var result = await OrdersApi.GetOrdersByUserAsync(orderServices);
++        var result = await OrdersApi.GetOrdersByUserAsync(orderServices, null);
+ 
+         // Assert
+         Assert.IsInstanceOfType<Ok<IEnumerable<OrderSummary>>>(result);
+     }
+ 
++    [TestMethod]
++    public async Task Get_orders_passes_the_status_filter_to_the_query()
++    {
++        // Arrange
++        var userId = Guid.NewGuid().ToString();
++        var shipped = new[] { new OrderSummary { OrderNumber = 1, Status = nameof(OrderStatus.Shipped) } };
++
++        _identityServiceMock.GetUserIdentity()
++            .Returns(userId);
++
++        _orderQueriesMock.GetOrdersFromUserAsync(userId, OrderStatus.Shipped)
++            .Returns(Task.FromResult<IEnumerable<OrderSummary>>(shipped));
++
++        // Act
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var result = await OrdersApi.GetOrdersByUserAsync(orderServices, OrderStatus.Shipped);
++
++        // Assert
++        CollectionAssert.AreEqual(shipped, result.Value!.ToArray());
++        await _orderQueriesMock.Received(1).GetOrdersFromUserAsync(userId, OrderStatus.Shipped);
++    }
++
+     [TestMethod]
+     public async Task Get_order_success()
+     {

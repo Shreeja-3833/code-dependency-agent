@@ -1,0 +1,24 @@
+diff --git a/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs b/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs
+index 8b3fc6b..74fe5af 100644
+--- a/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs
++++ b/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs
+@@ -15,13 +15,13 @@ public class OrderStatusChangedToAwaitingValidationIntegrationEventHandler(
+         foreach (var orderStockItem in @event.OrderStockItems)
+         {
+             var catalogItem = await catalogContext.CatalogItems.FindAsync(orderStockItem.ProductId);
+-            if (catalogItem is not null)
+-            {
+-                var hasStock = catalogItem.AvailableStock >= orderStockItem.Units;
+-                var confirmedOrderStockItem = new ConfirmedOrderStockItem(catalogItem.Id, hasStock);
+ 
+-                confirmedOrderStockItems.Add(confirmedOrderStockItem);
+-            }
++            // A product the catalog does not know cannot be in stock: reject it instead of skipping it,
++            // which used to let the order through as confirmed.
++            var hasStock = catalogItem is not null && catalogItem.AvailableStock >= orderStockItem.Units;
++            var confirmedOrderStockItem = new ConfirmedOrderStockItem(orderStockItem.ProductId, hasStock);
++
++            confirmedOrderStockItems.Add(confirmedOrderStockItem);
+         }
+ 
+         var confirmedIntegrationEvent = confirmedOrderStockItems.Any(c => !c.HasStock)

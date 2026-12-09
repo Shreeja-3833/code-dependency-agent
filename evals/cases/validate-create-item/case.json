@@ -1,0 +1,6 @@
+{
+  "id": "validate-create-item",
+  "request": "Make the create catalog item API reject bad input: return 409 Conflict when an item with the same name already exists (ignoring case), and 400 Bad Request for an unknown catalog type or brand, a missing name, or a negative price or stock value",
+  "releases": {},
+  "notes": "core: CatalogApi.CreateItem returns Results<Created, BadRequest<ProblemDetails>, Conflict<ProblemDetails>> and checks name, non-negative price and stock, that the type and brand exist, and that no item has the same name (case-insensitive). fix: the functional test AddCatalogItem posts the item 'TestCatalog1' once per API version into one shared database, so its second post is now a duplicate; it gets a name per version, and AddCatalogItemRejectsDuplicateAndInvalidItems covers 409 and 400. (GetCatalogItemPicDoesNotServeFilesOutsidePics also posts one name twice but deletes its item in a finally block, so it is not affected.) The build regenerates Catalog.API.json and Catalog.API_v2.json (a new 409 response). Expected core breakpoints (the sandbox decides; functional tests were only compiled locally): the second version of AddCatalogItem fails in Catalog.FunctionalTests. Catalog only; no contract change."
+}

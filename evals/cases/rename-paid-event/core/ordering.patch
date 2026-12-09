@@ -1,0 +1,21 @@
+diff --git a/src/Ordering.Contracts/IntegrationEvents/OrderStatusChangedToPaidIntegrationEvent.cs b/src/Ordering.Contracts/IntegrationEvents/OrderStatusChangedToPaidIntegrationEvent.cs
+index 0d4c935..563ecd6 100644
+--- a/src/Ordering.Contracts/IntegrationEvents/OrderStatusChangedToPaidIntegrationEvent.cs
++++ b/src/Ordering.Contracts/IntegrationEvents/OrderStatusChangedToPaidIntegrationEvent.cs
+@@ -1,6 +1,6 @@
+ namespace eShop.Ordering.Contracts.IntegrationEvents;
+ 
+-public record OrderStatusChangedToPaidIntegrationEvent : IntegrationEvent
++public record OrderPaidIntegrationEvent : IntegrationEvent
+ {
+     public int OrderId { get; }
+     public string OrderStatus { get; }
+@@ -8,7 +8,7 @@ public record OrderStatusChangedToPaidIntegrationEvent : IntegrationEvent
+     public string BuyerIdentityGuid { get; }
+     public IEnumerable<OrderStockItem> OrderStockItems { get; }
+ 
+-    public OrderStatusChangedToPaidIntegrationEvent(int orderId,
++    public OrderPaidIntegrationEvent(int orderId,
+         string orderStatus, string buyerName, string buyerIdentityGuid,
+         IEnumerable<OrderStockItem> orderStockItems)
+     {

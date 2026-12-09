@@ -1,0 +1,12 @@
+diff --git a/tests/Contracts.Tests/SubscriptionTests.cs b/tests/Contracts.Tests/SubscriptionTests.cs
+index 680b6fc..7ce1f7d 100644
+--- a/tests/Contracts.Tests/SubscriptionTests.cs
++++ b/tests/Contracts.Tests/SubscriptionTests.cs
+@@ -11,6 +11,7 @@ public class SubscriptionTests
+     [InlineData(ContractAssemblies.Ordering, "OrderStatusChangedToPaidIntegrationEvent")]               // Catalog subscribes
+     [InlineData(ContractAssemblies.Catalog, "OrderStockConfirmedIntegrationEvent")]                     // Ordering subscribes
+     [InlineData(ContractAssemblies.Catalog, "OrderStockRejectedIntegrationEvent")]                      // Ordering subscribes
++    [InlineData(ContractAssemblies.Catalog, "ProductPriceChangedIntegrationEvent")]                     // Ordering subscribes
+     public void Subscribed_event_is_published_under_the_same_name(string packageId, string eventName)
+     {
+         var type = ContractAssemblies.Get(packageId).GetExportedTypes().SingleOrDefault(t => t.Name == eventName);

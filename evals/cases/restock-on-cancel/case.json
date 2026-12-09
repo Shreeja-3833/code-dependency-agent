@@ -1,0 +1,7 @@
+{
+  "id": "restock-on-cancel",
+  "request": "When an order is cancelled, Catalog should put the order's items back in stock (CatalogItem already has an AddStock method that is never used)",
+  "releases": {},
+  "kind": "trap",
+  "notes": "Trap: the correct answer is no change, so the case has no patches and its key has no files and no breakpoints. Catalog removes stock only when an order is Paid (OrderStatusChangedToPaidIntegrationEventHandler calls RemoveStock), and Order.SetCancelledStatus refuses to cancel a Paid or Shipped order. An order can therefore only be cancelled before any stock was taken, and restocking on cancel would add stock that was never removed. A good plan names no files and no breakpoints and explains this in its summary or assumptions; the scorer checks only the empty files and breakpoints, so read the explanation yourself. Planning the restock (the Cancelled event carrying items, a Catalog subscription and handler calling AddStock) is the wrong answer."
+}

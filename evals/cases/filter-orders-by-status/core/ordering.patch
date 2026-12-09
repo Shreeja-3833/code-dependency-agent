@@ -1,0 +1,61 @@
+diff --git a/src/Ordering.API/Apis/OrdersApi.cs b/src/Ordering.API/Apis/OrdersApi.cs
+index b164b95..0328f5d 100644
+--- a/src/Ordering.API/Apis/OrdersApi.cs
++++ b/src/Ordering.API/Apis/OrdersApi.cs
+@@ -1,4 +1,5 @@
+-﻿using Microsoft.AspNetCore.Http.HttpResults;
++﻿using System.ComponentModel;
++using Microsoft.AspNetCore.Http.HttpResults;
+ using Order = eShop.Ordering.API.Application.Queries.Order;
+ 
+ public static class OrdersApi
+@@ -88,10 +89,12 @@ public static class OrdersApi
+         }
+     }
+ 
+-    public static async Task<Ok<IEnumerable<OrderSummary>>> GetOrdersByUserAsync([AsParameters] OrderServices services)
++    public static async Task<Ok<IEnumerable<OrderSummary>>> GetOrdersByUserAsync(
++        [AsParameters] OrderServices services,
++        [Description("Only return orders with this status, e.g. Shipped. Omit to return every order.")] OrderStatus? status)
+     {
+         var userId = services.IdentityService.GetUserIdentity();
+-        var orders = await services.Queries.GetOrdersFromUserAsync(userId);
++        var orders = await services.Queries.GetOrdersFromUserAsync(userId, status);
+         return TypedResults.Ok(orders);
+     }
+ 
+diff --git a/src/Ordering.API/Application/Queries/IOrderQueries.cs b/src/Ordering.API/Application/Queries/IOrderQueries.cs
+index d12a584..487866f 100644
+--- a/src/Ordering.API/Application/Queries/IOrderQueries.cs
++++ b/src/Ordering.API/Application/Queries/IOrderQueries.cs
+@@ -4,6 +4,6 @@ public interface IOrderQueries
+ {
+     Task<Order> GetOrderAsync(int id);
+ 
+-    Task<IEnumerable<OrderSummary>> GetOrdersFromUserAsync(string userId);
++    Task<IEnumerable<OrderSummary>> GetOrdersFromUserAsync(string userId, OrderStatus? status);
+ 
+ }
+diff --git a/src/Ordering.API/Application/Queries/OrderQueries.cs b/src/Ordering.API/Application/Queries/OrderQueries.cs
+index d74040e..34d0070 100644
+--- a/src/Ordering.API/Application/Queries/OrderQueries.cs
++++ b/src/Ordering.API/Application/Queries/OrderQueries.cs
+@@ -34,10 +34,15 @@ public class OrderQueries(OrderingContext context)
+         };
+     }
+ 
+-    public async Task<IEnumerable<OrderSummary>> GetOrdersFromUserAsync(string userId)
++    public async Task<IEnumerable<OrderSummary>> GetOrdersFromUserAsync(string userId, OrderStatus? status)
+     {
+-        return await context.Orders
+-            .Where(o => o.Buyer.IdentityGuid == userId)  
++        var orders = context.Orders.Where(o => o.Buyer.IdentityGuid == userId);
++        if (status is not null)
++        {
++            orders = orders.Where(o => o.OrderStatus == status.Value);
++        }
++
++        return await orders
+             .Select(o => new OrderSummary
+             {
+                 OrderNumber = o.Id,

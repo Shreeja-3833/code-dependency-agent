@@ -1,0 +1,13 @@
+diff --git a/src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs b/src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs
+index e0cf932..9a80c24 100644
+--- a/src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs
++++ b/src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs
+@@ -29,7 +29,7 @@ public class OrderStatusChangedToPaidDomainEventHandler : INotificationHandler<O
+         var orderStockList = domainEvent.OrderItems
+             .Select(orderItem => new OrderStockItem(orderItem.ProductId, orderItem.Units));
+ 
+-        var integrationEvent = new OrderStatusChangedToPaidIntegrationEvent(
++        var integrationEvent = new OrderPaidIntegrationEvent(
+             domainEvent.OrderId,
+             order.OrderStatus.ToString(),
+             buyer.Name,

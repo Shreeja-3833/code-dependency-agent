@@ -1,0 +1,29 @@
+diff --git a/src/Catalog.API/Extensions/Extensions.cs b/src/Catalog.API/Extensions/Extensions.cs
+index bc04536..c74e84d 100644
+--- a/src/Catalog.API/Extensions/Extensions.cs
++++ b/src/Catalog.API/Extensions/Extensions.cs
+@@ -30,7 +30,7 @@ public static class Extensions
+ 
+         builder.AddRabbitMqEventBus("eventbus")
+                .AddSubscription<OrderStatusChangedToAwaitingValidationIntegrationEvent, OrderStatusChangedToAwaitingValidationIntegrationEventHandler>()
+-               .AddSubscription<OrderStatusChangedToPaidIntegrationEvent, OrderStatusChangedToPaidIntegrationEventHandler>();
++               .AddSubscription<OrderPaidIntegrationEvent, OrderStatusChangedToPaidIntegrationEventHandler>();
+ 
+         builder.Services.AddOptions<CatalogOptions>()
+             .BindConfiguration(nameof(CatalogOptions));
+diff --git a/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs b/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs
+index 0a04995..e2a3ca5 100644
+--- a/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs
++++ b/src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs
+@@ -3,9 +3,9 @@
+ public class OrderStatusChangedToPaidIntegrationEventHandler(
+     CatalogContext catalogContext,
+     ILogger<OrderStatusChangedToPaidIntegrationEventHandler> logger) :
+-    IIntegrationEventHandler<OrderStatusChangedToPaidIntegrationEvent>
++    IIntegrationEventHandler<OrderPaidIntegrationEvent>
+ {
+-    public async Task Handle(OrderStatusChangedToPaidIntegrationEvent @event)
++    public async Task Handle(OrderPaidIntegrationEvent @event)
+     {
+         logger.LogInformation("Handling integration event: {IntegrationEventId} - ({@IntegrationEvent})", @event.Id, @event);
+ 

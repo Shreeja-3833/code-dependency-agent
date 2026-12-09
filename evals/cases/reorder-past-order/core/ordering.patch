@@ -1,0 +1,138 @@
+diff --git a/src/Ordering.API/Apis/OrdersApi.cs b/src/Ordering.API/Apis/OrdersApi.cs
+index b164b95..c66f28d 100644
+--- a/src/Ordering.API/Apis/OrdersApi.cs
++++ b/src/Ordering.API/Apis/OrdersApi.cs
+@@ -13,6 +13,7 @@ public static class OrdersApi
+         api.MapGet("/", GetOrdersByUserAsync);
+         api.MapPost("/draft", CreateOrderDraftAsync);
+         api.MapPost("/", CreateOrderAsync);
++        api.MapPost("{orderId:int}/reorder", ReorderAsync);
+ 
+         return api;
+     }
+@@ -156,8 +157,40 @@ public static class OrdersApi
+             return TypedResults.Ok();
+         }
+     }
++
++    public static async Task<Results<Ok, BadRequest<string>>> ReorderAsync(
++        [FromHeader(Name = "x-requestid")] Guid requestId,
++        int orderId,
++        ReorderRequest request,
++        [AsParameters] OrderServices services)
++    {
++        if (requestId == Guid.Empty)
++        {
++            return TypedResults.BadRequest("RequestId is missing.");
++        }
++
++        var userId = services.IdentityService.GetUserIdentity();
++        var command = new ReorderCommand(orderId, userId, request.UserName, request.PaymentToken);
++        var requestReorder = new IdentifiedCommand<ReorderCommand, bool>(command, requestId);
++
++        services.Logger.LogInformation(
++            "Sending command: {CommandName} - {IdProperty}: {CommandId} ({@Command})",
++            requestReorder.GetGenericTypeName(),
++            nameof(requestReorder.Command.OrderNumber),
++            requestReorder.Command.OrderNumber,
++            requestReorder);
++
++        if (!await services.Mediator.Send(requestReorder))
++        {
++            return TypedResults.BadRequest($"Order {orderId} cannot be reordered.");
++        }
++
++        return TypedResults.Ok();
++    }
+ }
+ 
++public record ReorderRequest(string UserName, string PaymentToken);
++
+ public record CreateOrderRequest(
+     string UserId,
+     string UserName,
+diff --git a/src/Ordering.API/Application/Commands/ReorderCommand.cs b/src/Ordering.API/Application/Commands/ReorderCommand.cs
+new file mode 100644
+index 0000000..0ee014d
+--- /dev/null
++++ b/src/Ordering.API/Application/Commands/ReorderCommand.cs
+@@ -0,0 +1,6 @@
++namespace eShop.Ordering.API.Application.Commands;
++
++/// <summary>
++/// Place a new order with the items and address of one of the user's earlier orders.
++/// </summary>
++public record ReorderCommand(int OrderNumber, string UserId, string UserName, string PaymentToken) : IRequest<bool>;
+diff --git a/src/Ordering.API/Application/Commands/ReorderCommandHandler.cs b/src/Ordering.API/Application/Commands/ReorderCommandHandler.cs
+new file mode 100644
+index 0000000..ea58ce4
+--- /dev/null
++++ b/src/Ordering.API/Application/Commands/ReorderCommandHandler.cs
+@@ -0,0 +1,67 @@
++namespace eShop.Ordering.API.Application.Commands;
++
++using eShop.Ordering.Domain.AggregatesModel.OrderAggregate;
++
++// Regular CommandHandler
++public class ReorderCommandHandler : IRequestHandler<ReorderCommand, bool>
++{
++    private readonly IOrderRepository _orderRepository;
++    private readonly IBuyerRepository _buyerRepository;
++    private readonly ILogger<ReorderCommandHandler> _logger;
++
++    public ReorderCommandHandler(IOrderRepository orderRepository, IBuyerRepository buyerRepository, ILogger<ReorderCommandHandler> logger)
++    {
++        _orderRepository = orderRepository ?? throw new ArgumentNullException(nameof(orderRepository));
++        _buyerRepository = buyerRepository ?? throw new ArgumentNullException(nameof(buyerRepository));
++        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
++    }
++
++    /// <summary>
++    /// Copies an earlier order of the same buyer into a new order. The new order starts as Submitted and goes
++    /// through stock validation and payment like any other; prices are the ones of the earlier order.
++    /// </summary>
++    public async Task<bool> Handle(ReorderCommand command, CancellationToken cancellationToken)
++    {
++        var previous = await _orderRepository.GetAsync(command.OrderNumber);
++        var buyer = await _buyerRepository.FindAsync(command.UserId);
++
++        // Only the buyer who placed the order may reorder it
++        if (previous is null || buyer is null || previous.BuyerId != buyer.Id)
++        {
++            _logger.LogWarning("Reorder refused: order {OrderNumber} is not an order of user {UserId}", command.OrderNumber, command.UserId);
++            return false;
++        }
++
++        var address = new Address(previous.Address.Street, previous.Address.City, previous.Address.State,
++            previous.Address.Country, previous.Address.ZipCode);
++        var order = new Order(command.UserId, command.UserName, address, command.PaymentToken);
++
++        foreach (var item in previous.OrderItems)
++        {
++            order.AddOrderItem(item.ProductId, item.ProductName, item.UnitPrice, item.Discount, item.PictureUrl, item.Units);
++        }
++
++        _logger.LogInformation("Reordering order {OrderNumber} - New order: {@Order}", command.OrderNumber, order);
++
++        _orderRepository.Add(order);
++
++        return await _orderRepository.UnitOfWork.SaveEntitiesAsync(cancellationToken);
++    }
++}
++
++// Use for Idempotency in Command process
++public class ReorderIdentifiedCommandHandler : IdentifiedCommandHandler<ReorderCommand, bool>
++{
++    public ReorderIdentifiedCommandHandler(
++        IMediator mediator,
++        IRequestManager requestManager,
++        ILogger<IdentifiedCommandHandler<ReorderCommand, bool>> logger)
++        : base(mediator, requestManager, logger)
++    {
++    }
++
++    protected override bool CreateResultForDuplicateRequest()
++    {
++        return true; // Ignore duplicate requests: the order was already placed.
++    }
++}

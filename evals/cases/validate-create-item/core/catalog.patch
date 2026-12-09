@@ -1,0 +1,42 @@
+diff --git a/src/Catalog.API/Apis/CatalogApi.cs b/src/Catalog.API/Apis/CatalogApi.cs
+index 9f6589a..cd63b6c 100644
+--- a/src/Catalog.API/Apis/CatalogApi.cs
++++ b/src/Catalog.API/Apis/CatalogApi.cs
+@@ -412,10 +412,36 @@ public static class CatalogApi
+     }
+ 
+     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+-    public static async Task<Created> CreateItem(
++    public static async Task<Results<Created, BadRequest<ProblemDetails>, Conflict<ProblemDetails>>> CreateItem(
+         [AsParameters] CatalogServices services,
+         CatalogItem product)
+     {
++        if (string.IsNullOrWhiteSpace(product.Name))
++        {
++            return TypedResults.BadRequest<ProblemDetails>(new() { Detail = "The item must have a name." });
++        }
++
++        if (product.Price < 0 || product.AvailableStock < 0 || product.RestockThreshold < 0 || product.MaxStockThreshold < 0)
++        {
++            return TypedResults.BadRequest<ProblemDetails>(new() { Detail = "Price and stock values must not be negative." });
++        }
++
++        if (!await services.Context.CatalogTypes.AnyAsync(t => t.Id == product.CatalogTypeId))
++        {
++            return TypedResults.BadRequest<ProblemDetails>(new() { Detail = $"Catalog type {product.CatalogTypeId} does not exist." });
++        }
++
++        if (!await services.Context.CatalogBrands.AnyAsync(b => b.Id == product.CatalogBrandId))
++        {
++            return TypedResults.BadRequest<ProblemDetails>(new() { Detail = $"Catalog brand {product.CatalogBrandId} does not exist." });
++        }
++
++        var name = product.Name.Trim().ToLower();
++        if (await services.Context.CatalogItems.AnyAsync(i => i.Name.ToLower() == name))
++        {
++            return TypedResults.Conflict<ProblemDetails>(new() { Detail = $"An item named '{product.Name.Trim()}' already exists." });
++        }
++
+         var item = new CatalogItem(product.Name)
+         {
+             Id = product.Id,

@@ -1,0 +1,55 @@
+diff --git a/tests/Contracts.Tests/RoundTripTests.cs b/tests/Contracts.Tests/RoundTripTests.cs
+index 212672a..1b14615 100644
+--- a/tests/Contracts.Tests/RoundTripTests.cs
++++ b/tests/Contracts.Tests/RoundTripTests.cs
+@@ -22,7 +22,7 @@ public class RoundTripTests
+         new OrderStatusChangedToSubmittedIntegrationEvent(1, "Submitted", "Alice", "buyer-1"),
+         new OrderStatusChangedToAwaitingValidationIntegrationEvent(1, "AwaitingValidation", "Alice", "buyer-1", [new OrderStockItem(10, 2)]),
+         new OrderStatusChangedToStockConfirmedIntegrationEvent(1, "StockConfirmed", "Alice", "buyer-1"),
+-        new OrderStatusChangedToPaidIntegrationEvent(1, "Paid", "Alice", "buyer-1", [new OrderStockItem(10, 2)]),
++        new OrderPaidIntegrationEvent(1, "Paid", "Alice", "buyer-1", [new OrderStockItem(10, 2)]),
+         new OrderStatusChangedToShippedIntegrationEvent(1, "Shipped", "Alice", "buyer-1"),
+         new OrderStatusChangedToCancelledIntegrationEvent(1, "Cancelled", "Alice", "buyer-1"),
+     }.ToDictionary(e => e.GetType().Name);
+diff --git a/tests/Contracts.Tests/SubscriptionTests.cs b/tests/Contracts.Tests/SubscriptionTests.cs
+index 680b6fc..1fcbb13 100644
+--- a/tests/Contracts.Tests/SubscriptionTests.cs
++++ b/tests/Contracts.Tests/SubscriptionTests.cs
+@@ -8,7 +8,7 @@ public class SubscriptionTests
+ {
+     [Theory]
+     [InlineData(ContractAssemblies.Ordering, "OrderStatusChangedToAwaitingValidationIntegrationEvent")] // Catalog subscribes
+-    [InlineData(ContractAssemblies.Ordering, "OrderStatusChangedToPaidIntegrationEvent")]               // Catalog subscribes
++    [InlineData(ContractAssemblies.Ordering, "OrderPaidIntegrationEvent")]                              // Catalog subscribes
+     [InlineData(ContractAssemblies.Catalog, "OrderStockConfirmedIntegrationEvent")]                     // Ordering subscribes
+     [InlineData(ContractAssemblies.Catalog, "OrderStockRejectedIntegrationEvent")]                      // Ordering subscribes
+     public void Subscribed_event_is_published_under_the_same_name(string packageId, string eventName)
+diff --git a/tests/Contracts.Tests/approved/eShop.Ordering.Contracts.approved.txt b/tests/Contracts.Tests/approved/eShop.Ordering.Contracts.approved.txt
+index d21c858..633aa7c 100644
+--- a/tests/Contracts.Tests/approved/eShop.Ordering.Contracts.approved.txt
++++ b/tests/Contracts.Tests/approved/eShop.Ordering.Contracts.approved.txt
+@@ -1,3 +1,10 @@
++record eShop.Ordering.Contracts.IntegrationEvents.OrderPaidIntegrationEvent : IntegrationEvent
++  ctor(Int32 orderId, String orderStatus, String buyerName, String buyerIdentityGuid, IEnumerable<OrderStockItem> orderStockItems)
++  String BuyerIdentityGuid { get; }
++  String BuyerName { get; }
++  Int32 OrderId { get; }
++  String OrderStatus { get; }
++  IEnumerable<OrderStockItem> OrderStockItems { get; }
+ record eShop.Ordering.Contracts.IntegrationEvents.OrderStartedIntegrationEvent : IntegrationEvent
+   ctor(String userId)
+   String UserId { get; init; }
+@@ -14,13 +21,6 @@ record eShop.Ordering.Contracts.IntegrationEvents.OrderStatusChangedToCancelledI
+   String BuyerName { get; }
+   Int32 OrderId { get; }
+   String OrderStatus { get; }
+-record eShop.Ordering.Contracts.IntegrationEvents.OrderStatusChangedToPaidIntegrationEvent : IntegrationEvent
+-  ctor(Int32 orderId, String orderStatus, String buyerName, String buyerIdentityGuid, IEnumerable<OrderStockItem> orderStockItems)
+-  String BuyerIdentityGuid { get; }
+-  String BuyerName { get; }
+-  Int32 OrderId { get; }
+-  String OrderStatus { get; }
+-  IEnumerable<OrderStockItem> OrderStockItems { get; }
+ record eShop.Ordering.Contracts.IntegrationEvents.OrderStatusChangedToShippedIntegrationEvent : IntegrationEvent
+   ctor(Int32 orderId, String orderStatus, String buyerName, String buyerIdentityGuid)
+   String BuyerIdentityGuid { get; }

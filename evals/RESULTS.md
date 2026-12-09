@@ -4,6 +4,28 @@ Written by `python -m cda.evals report --save --variant <label>`, one section pe
 Saving a variant again replaces its section. Raw runs are in `data/runs/` (git-ignored); the scoring rules are in
 DECISIONS.md D-30 and D-32, the dev/test split in D-34. Accuracy is averaged per case first, then across cases.
 
+<!-- variant:fix_3-4 set:dev -->
+## fix_3-4 · dev · 2026-12-10
+
+Models: B `gpt-4.1`. Cases: 6.
+
+B only: graph checks for missed impact and unsupported breakpoints (D-36), on top of D-35
+
+| Approach | Model | Cases | Runs | Accuracy | Breakpoints acc | Breakpoints P / R | Code files acc | Code files P / R | Bumps right | Latency | Tokens in |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B | `gpt-4.1` | 6 | 18 | **49%** | 50% | 52% / 80% | 47% | 66% / 68% | 83% | 26 s | 79,581 |
+
+Accuracy per case:
+
+| Case | B |
+| --- | --- |
+| `buyer-contact` | 42% |
+| `filter-orders-by-status` | 53% |
+| `rename-orderid` | 60% |
+| `rename-paid-event` | 60% |
+| `rename-picturefilename` | 44% |
+| `restock-on-cancel` | 33% |
+
 <!-- variant:fix_1-2 set:dev -->
 ## fix_1-2 · dev · 2026-12-10
 

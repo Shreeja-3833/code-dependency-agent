@@ -1,5 +1,6 @@
 {
   "id": "rename-picturefilename",
+  "split": "dev",
   "request": "rename PictureFileName to ImgFileName in CatalogItems",
   "releases": {},
   "notes": "Internal to catalog: CatalogItem is a Catalog.API entity, not in the contracts package, so no package changes. core: the property rename in CatalogItem.cs. fix: CatalogApi.cs (picture endpoint, CreateItem) and CatalogContextSeed.cs use the new name; migration RenamePictureFileNameToImgFileName renames the column (no data loss); the build regenerates the OpenAPI documents (Catalog.API.json, Catalog.API_v2.json); the sample in Catalog.API.http and two functional tests use the new name. The JSON field of the catalog API changes from pictureFileName to imgFileName, which would affect clients outside these repos (the WebApp is not part of the split)."

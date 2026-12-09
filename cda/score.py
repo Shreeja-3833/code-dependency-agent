@@ -74,6 +74,7 @@ def list_cases(cases_dir: Path | None = None) -> list[dict]:
         except (OSError, json.JSONDecodeError):
             continue
         out.append({"id": path.parent.name, "request": meta.get("request", ""), "releases": meta.get("releases", {}),
+                    "split": meta.get("split"), "kind": meta.get("kind"),
                     "notes": meta.get("notes", ""),
                     "core": sorted(p.stem for p in (path.parent / "core").glob("*.patch")),
                     "fix": sorted(p.stem for p in (path.parent / "fix").glob("*.patch"))})
@@ -247,7 +248,7 @@ def overall(row: dict) -> float:
 
 def score_run(run: dict, key: Key, run_name: str = "", matched_by: str = "case") -> dict:
     row = {"run": run_name, "case": key.case, "matched_by": matched_by, "request": run["request"],
-           "approach": run["approach"], "model": run["model"], "started_at": run.get("started_at"),
+           "approach": run["approach"], "model": run["model"], "variant": run.get("variant"), "started_at": run.get("started_at"),
            "latency_s": run["latency_s"], "input_tokens": run["input_tokens"], "output_tokens": run["output_tokens"],
            "tool_calls": run["tool_calls"], "unknown_files": len(run.get("unknown_files") or []), "error": run.get("error")}
     plan = run.get("plan")
@@ -275,19 +276,20 @@ class Report:
 
 
 def summarize(rows: list[dict]) -> list[dict]:
-    """Mean per case, approach and model over its runs (runs without a plan count only in `failed`)."""
+    """Mean per case, approach, model and variant over its runs (runs without a plan count only in `failed`)."""
     groups: dict[tuple, list[dict]] = {}
     for r in rows:
-        groups.setdefault((r["case"], r["approach"], r["model"]), []).append(r)
+        groups.setdefault((r["case"], r["approach"], r["model"], r.get("variant") or ""), []).append(r)
     out = []
-    for (case, approach, model), rs in sorted(groups.items()):
+    for (case, approach, model, variant), rs in sorted(groups.items()):
         ok = [r for r in rs if r["breakpoints"] is not None]
 
         def avg(part: str, metric: str) -> float | None:
             values = [r[part][metric] for r in ok if r[part][metric] is not None]
             return round(mean(values), 3) if values else None
 
-        out.append({"case": case, "approach": approach, "model": model, "runs": len(rs), "failed": len(rs) - len(ok),
+        out.append({"case": case, "approach": approach, "model": model, "variant": variant or None,
+                    "runs": len(rs), "failed": len(rs) - len(ok),
                     "files_precision": avg("files", "precision"), "files_recall": avg("files", "recall"),
                     "code_files_precision": avg("code_files", "precision"), "code_files_recall": avg("code_files", "recall"),
                     "breakpoints_precision": avg("breakpoints", "precision"),

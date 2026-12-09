@@ -33,7 +33,9 @@ Ground truth comes from the sandbox (`cda/sandbox.py`): it applies a reference c
 | `cda/agent.py` | Approach B: 8 tools, graph notes on looked-up and read types, tool budget, repeat detection, one reminder to check impact |
 | `cda/sandbox.py` | Ground truth: apply a case's patches, release, build and test (container tier + host tier for functional tests) → `data/sandbox/results/` |
 | `cda/score.py` | Scores saved runs against the sandbox's answer key: precision, recall and accuracy (D-30, D-32) → `data/scores/` |
-| `evals/cases/` | Eval cases (11, listed in D-33): `case.json` plus `core/` and `fix/` patches per repo |
+| `evals/cases/` | Eval cases (11, listed in D-33): `case.json` (with its `split`, dev or test, D-34) plus `core/` and `fix/` patches per repo |
+| `cda/evals.py` | Batch runs of A and/or B over a split, labelled with a `variant`, and a report comparing variants (D-34) |
+| `evals/RESULTS.md` | Tracked eval results, one section per variant, written by `cda.evals report --save` |
 | `cda/runs.py` | `RunRecord`, `check_paths`, saving runs to `data/runs/` (shared by A and B) |
 | `cda/ui/` | Local inspector UI (stdlib `http.server`, binds 127.0.0.1:8765 only): ingestion, runs of A/B, Sandbox and Scorer tabs |
 | `ingestion/CodeGraph/` | C# Roslyn extractor (net11.0, warnings are errors) → `data/index/codegraph.json` |
@@ -59,6 +61,9 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m cda.sandbox run evals/cases/<id> [--phase core|full|both] [--skip-host] [--keep]
 .venv/bin/python -m cda.score [--case <id>] [--no-save]
 .venv/bin/python -m cda.score link <run file> <case id|->   # link a saved run to a case (or unlink)
+.venv/bin/python -m cda.evals run --set dev --approach agent --runs 3 --variant <label>   # the user starts these
+.venv/bin/python -m cda.evals report --set dev   # compare variants
+.venv/bin/python -m cda.evals report --set dev --save --variant <label> --note "<what changed>"   # write evals/RESULTS.md
 ```
 
 Use `.venv/bin/python` and not the system Python. Tests that need `codegraph.json` skip themselves
@@ -102,6 +107,7 @@ retrievers.
   help one approach and not the other.
 - A run is scored against a case through its `case_id` (D-31); the request wording may differ from the case's.
 - Coding agents add cases but do not start sandbox runs; the user starts them (Sandbox tab or CLI).
+- Tune B on the `dev` cases only. Run the `test` cases once, at the end, for the reported numbers (D-34).
 - A sandbox case's `full` phase must pass every test before the case is used. Write patches with `git diff` from
   the repo root, against a fresh clone of the bundle. Version bumps come from `releases` in `case.json`, not from the patches.
 - Writing a case (D-33):

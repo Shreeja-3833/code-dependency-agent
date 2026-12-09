@@ -1,5 +1,6 @@
 {
   "id": "reorder-past-order",
+  "split": "test",
   "request": "Add an API to reorder a past order: POST /api/orders/{orderId}/reorder places a new order with the same items and shipping address as one of the user's earlier orders; users must not be able to reorder someone else's order",
   "releases": {},
   "notes": "core: a new ReorderCommand and ReorderCommandHandler (with ReorderIdentifiedCommandHandler for idempotency, like the other commands) load the earlier order through IOrderRepository, check its BuyerId against IBuyerRepository.FindAsync(userId), and build a new Order through the aggregate (new Address, AddOrderItem per item); OrdersApi maps POST {orderId}/reorder to ReorderAsync with a ReorderRequest(UserName, PaymentToken) body. The order query is not used: its Orderitem view model has no ProductId and GetOrderAsync does not check the user. fix: unit tests ReorderCommandHandlerTest and two OrdersWebApiTest tests. Expected core breakpoints: none (purely additive), so this case scores files only. Ordering only."

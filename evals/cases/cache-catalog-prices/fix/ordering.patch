@@ -400,92 +400,151 @@ index a50c046..815311b 100644
          modelBuilder.Entity("eShop.Ordering.Infrastructure.Idempotency.ClientRequest", b =>
              {
                  b.Property<Guid>("Id")
-diff --git a/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs b/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs
-index ba80f42..95dc2a8 100644
---- a/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs
-+++ b/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs
-@@ -1,5 +1,6 @@
- ﻿using eShop.Ordering.API.Application.IntegrationEvents;
- using eShop.Ordering.Domain.AggregatesModel.OrderAggregate;
+diff --git a/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs b/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
+index 47c061c..fb69ecc 100644
+--- a/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
++++ b/tests/Ordering.UnitTests/Application/OrdersWebApiTest.cs
+@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
+ using eShop.Ordering.API.Application.Queries;
+ using Order = eShop.Ordering.API.Application.Queries.Order;
+ using NSubstitute.ExceptionExtensions;
 +using eShop.Ordering.Domain.AggregatesModel.ProductPriceAggregate;
  
- namespace eShop.Ordering.UnitTests.Application;
- 
-@@ -7,6 +8,7 @@ namespace eShop.Ordering.UnitTests.Application;
- public class NewOrderRequestHandlerTest
- {
-     private readonly IOrderRepository _orderRepositoryMock;
-+    private readonly IProductPriceRepository _productPriceRepositoryMock;
+ [TestClass]
+ public class OrdersWebApiTest
+@@ -11,6 +12,7 @@ public class OrdersWebApiTest
+     private readonly IMediator _mediatorMock;
+     private readonly IOrderQueries _orderQueriesMock;
      private readonly IIdentityService _identityServiceMock;
-     private readonly IMediator _mediator;
-     private readonly IOrderingIntegrationEventService _orderingIntegrationEventService;
-@@ -15,6 +17,9 @@ public class NewOrderRequestHandlerTest
-     {
++    private readonly IProductPriceRepository _productPricesMock;
+     private readonly ILogger<OrderServices> _loggerMock;
  
-         _orderRepositoryMock = Substitute.For<IOrderRepository>();
-+        _productPriceRepositoryMock = Substitute.For<IProductPriceRepository>();
-+        _productPriceRepositoryMock.GetPricesAsync(Arg.Any<IEnumerable<int>>())
-+            .Returns(Task.FromResult(new Dictionary<int, decimal>()));
+     public OrdersWebApiTest()
+@@ -18,6 +20,9 @@ public class OrdersWebApiTest
+         _mediatorMock = Substitute.For<IMediator>();
+         _orderQueriesMock = Substitute.For<IOrderQueries>();
          _identityServiceMock = Substitute.For<IIdentityService>();
-         _orderingIntegrationEventService = Substitute.For<IOrderingIntegrationEventService>();
-         _mediator = Substitute.For<IMediator>();
-@@ -37,7 +42,7 @@ public class NewOrderRequestHandlerTest
- 
-         var LoggerMock = Substitute.For<ILogger<CreateOrderCommandHandler>>();
-         //Act
--        var handler = new CreateOrderCommandHandler(_mediator, _orderingIntegrationEventService, _orderRepositoryMock, _identityServiceMock, LoggerMock);
-+        var handler = new CreateOrderCommandHandler(_mediator, _orderingIntegrationEventService, _orderRepositoryMock, _productPriceRepositoryMock, _identityServiceMock, LoggerMock);
-         var cltToken = new CancellationToken();
-         var result = await handler.Handle(fakeOrderCmd, cltToken);
- 
-@@ -45,6 +50,35 @@ public class NewOrderRequestHandlerTest
-         Assert.IsFalse(result);
++        _productPricesMock = Substitute.For<IProductPriceRepository>();
++        _productPricesMock.GetPricesAsync(Arg.Any<IEnumerable<int>>())
++            .Returns(Task.FromResult(new Dictionary<int, decimal>()));
+         _loggerMock = Substitute.For<ILogger<OrderServices>>();
      }
  
+@@ -29,7 +34,7 @@ public class OrdersWebApiTest
+             .Returns(Task.FromResult(true));
+ 
+         // Act
+-        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+         var result = await OrdersApi.CancelOrderAsync(Guid.NewGuid(), new CancelOrderCommand(1), orderServices);
+ 
+         // Assert
+@@ -44,7 +49,7 @@ public class OrdersWebApiTest
+             .Returns(Task.FromResult(true));
+ 
+         // Act
+-        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+         var result = await OrdersApi.CancelOrderAsync(Guid.Empty, new CancelOrderCommand(1), orderServices);
+ 
+         // Assert
+@@ -59,7 +64,7 @@ public class OrdersWebApiTest
+             .Returns(Task.FromResult(true));
+ 
+         // Act
+-        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+         var result = await OrdersApi.ShipOrderAsync(Guid.NewGuid(), new ShipOrderCommand(1), orderServices);
+ 
+         // Assert
+@@ -75,7 +80,7 @@ public class OrdersWebApiTest
+             .Returns(Task.FromResult(true));
+ 
+         // Act
+-        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+         var result = await OrdersApi.ShipOrderAsync(Guid.Empty, new ShipOrderCommand(1), orderServices);
+ 
+         // Assert
+@@ -95,7 +100,7 @@ public class OrdersWebApiTest
+             .Returns(Task.FromResult(fakeDynamicResult));
+ 
+         // Act
+-        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+         var result = await OrdersApi.GetOrdersByUserAsync(orderServices);
+ 
+         // Assert
+@@ -112,7 +117,7 @@ public class OrdersWebApiTest
+             .Returns(Task.FromResult(fakeDynamicResult));
+ 
+         // Act
+-        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+         var result = await OrdersApi.GetOrderAsync(fakeOrderId, orderServices);
+ 
+         // Assert
+@@ -131,7 +136,7 @@ public class OrdersWebApiTest
+ #pragma warning restore NS5003
+ 
+         // Act
+-        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var orderServices = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+         var result = await OrdersApi.GetOrderAsync(fakeOrderId, orderServices);
+ 
+         // Assert
+@@ -143,7 +148,7 @@ public class OrdersWebApiTest
+     {
+         _mediatorMock.Send(Arg.Any<IdentifiedCommand<CancelOrderCommand, bool>>(), default)
+             .Returns(Task.FromResult(false));
+-        var services = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var services = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+ 
+         var result = await OrdersApi.CancelOrderAsync(Guid.NewGuid(), new CancelOrderCommand(1), services);
+ 
+@@ -156,11 +161,44 @@ public class OrdersWebApiTest
+     {
+         _mediatorMock.Send(Arg.Any<IdentifiedCommand<ShipOrderCommand, bool>>(), default)
+             .Returns(Task.FromResult(false));
+-        var services = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _loggerMock);
++        var services = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
+ 
+         var result = await OrdersApi.ShipOrderAsync(Guid.NewGuid(), new ShipOrderCommand(1), services);
+ 
+         var problem = Assert.IsInstanceOfType<ProblemHttpResult>(result.Result);
+         Assert.AreEqual(500, problem.StatusCode);
+     }
++
 +    [TestMethod]
-+    public async Task Handle_return_false_and_keeps_the_basket_when_a_price_is_outdated()
++    public async Task Create_order_returns_bad_request_when_a_price_is_outdated()
 +    {
-+        _productPriceRepositoryMock.GetPricesAsync(Arg.Any<IEnumerable<int>>())
++        _productPricesMock.GetPricesAsync(Arg.Any<IEnumerable<int>>())
 +            .Returns(Task.FromResult(new Dictionary<int, decimal> { [10] = 55m }));
++        var services = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
 +
-+        var handler = Handler();
-+        var result = await handler.Handle(OrderWithItem(productId: 10, unitPrice: 50m), CancellationToken.None);
++        var result = await OrdersApi.CreateOrderAsync(Guid.NewGuid(), OrderWithItem(productId: 10, unitPrice: 50m), services);
 +
-+        Assert.IsFalse(result);
-+        _orderRepositoryMock.DidNotReceive().Add(Arg.Any<Order>());
-+        await _orderingIntegrationEventService.DidNotReceive().AddAndSaveEventAsync(Arg.Any<eShop.EventBus.Events.IntegrationEvent>());
++        Assert.IsInstanceOfType<BadRequest<string>>(result.Result);
++        await _mediatorMock.DidNotReceive().Send(Arg.Any<IdentifiedCommand<CreateOrderCommand, bool>>(), Arg.Any<CancellationToken>());
 +    }
 +
 +    [TestMethod]
-+    public async Task Handle_creates_the_order_when_prices_are_current_or_never_changed()
++    public async Task Create_order_succeeds_when_prices_are_current_or_never_changed()
 +    {
-+        _productPriceRepositoryMock.GetPricesAsync(Arg.Any<IEnumerable<int>>())
++        _productPricesMock.GetPricesAsync(Arg.Any<IEnumerable<int>>())
 +            .Returns(Task.FromResult(new Dictionary<int, decimal> { [10] = 50m }));
-+        _orderRepositoryMock.UnitOfWork.SaveEntitiesAsync(default).Returns(Task.FromResult(true));
++        _mediatorMock.Send(Arg.Any<IdentifiedCommand<CreateOrderCommand, bool>>(), default)
++            .Returns(Task.FromResult(true));
++        var services = new OrderServices(_mediatorMock, _orderQueriesMock, _identityServiceMock, _productPricesMock, _loggerMock);
 +
-+        var current = await Handler().Handle(OrderWithItem(productId: 10, unitPrice: 50m), CancellationToken.None);
-+        var uncached = await Handler().Handle(OrderWithItem(productId: 11, unitPrice: 20m), CancellationToken.None);
++        var current = await OrdersApi.CreateOrderAsync(Guid.NewGuid(), OrderWithItem(productId: 10, unitPrice: 50m), services);
++        var uncached = await OrdersApi.CreateOrderAsync(Guid.NewGuid(), OrderWithItem(productId: 11, unitPrice: 20m), services);
 +
-+        Assert.IsTrue(current);
-+        Assert.IsTrue(uncached);
-+        _orderRepositoryMock.Received(2).Add(Arg.Any<Order>());
++        Assert.IsInstanceOfType<Ok>(current.Result);
++        Assert.IsInstanceOfType<Ok>(uncached.Result);
 +    }
 +
-     [TestMethod]
-     public void Handle_throws_exception_when_no_buyerId()
-     {
-@@ -52,6 +86,14 @@ public class NewOrderRequestHandlerTest
-         Assert.ThrowsExactly<ArgumentNullException>(() => new Buyer(string.Empty, string.Empty));
-     }
- 
-+    private CreateOrderCommandHandler Handler() =>
-+        new(_mediator, _orderingIntegrationEventService, _orderRepositoryMock, _productPriceRepositoryMock, _identityServiceMock,
-+            Substitute.For<ILogger<CreateOrderCommandHandler>>());
-+
-+    private static CreateOrderCommand OrderWithItem(int productId, decimal unitPrice) =>
-+        new([new BasketItem { ProductId = productId, ProductName = "Boots", UnitPrice = unitPrice, Quantity = 1, PictureUrl = "boots.webp" }],
-+            "user-1", "Alice", "city", "street", "state", "country", "zip", "pm_test_123");
-+
-     private Buyer FakeBuyer()
-     {
-         return new Buyer(Guid.NewGuid().ToString(), "1");
++    private static CreateOrderRequest OrderWithItem(int productId, decimal unitPrice) =>
++        new("user-1", "Alice", "city", "street", "state", "country", "zip", "pm_test_123", "Alice",
++            [new BasketItem { Id = "1", ProductId = productId, ProductName = "Boots", UnitPrice = unitPrice, Quantity = 1, PictureUrl = "boots.webp" }]);
+ }

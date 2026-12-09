@@ -367,7 +367,7 @@ is used. Precision and recall stay next to it, to show which way a run is wrong.
 | `rename-paid-event` | Rename the Paid integration event | ordering → catalog, contracts | Catalog Paid handler, Ordering Paid domain handler, `RoundTripTests.cs` (CS0246) |
 | `filter-orders-by-status` | `GET /api/orders?status=` | ordering | `OrdersWebApiTest.cs` CS7036 |
 | `restock-on-cancel` | Restock Catalog on cancel (trap) | none | none: the right answer is no change |
-| `cache-catalog-prices` | Ordering caches catalog prices, refuses outdated ones | ordering, contracts | expected: `NewOrderCommandHandlerTest.cs` CS7036; maybe Ordering functional tests (no migration) |
+| `cache-catalog-prices` | Ordering caches catalog prices, refuses outdated ones | ordering, contracts | expected: `OrdersWebApiTest.cs` CS7036; Ordering functional tests (no migration) |
 | `reorder-past-order` | `POST /api/orders/{id}/reorder` | ordering | expected: none (additive) |
 | `digital-only-orders` | `IsDigital` catalog types; digital-only orders complete on payment | catalog → ordering, contracts | expected: Catalog stock-check handler and `RoundTripTests.cs` CS7036; Ordering does not break |
 | `unknown-product-rejected` | Unknown product counts as out of stock | catalog | expected: none (no test covers it) |
@@ -378,6 +378,20 @@ yet run.
 **Why:** the user chose the categories (cross-repo contracts, contract tests, data cached across services, a new
 API, a filter, a toggle driven by data, invalid and duplicate data, code that exists but is unused). The cases
 differ in shape so B can be measured on more than renames.
+
+
+### D-34 · Dev and test split; B is tuned on dev only · 2026-12-09 · Accepted (user's choice)
+- **Dev** (6): `rename-orderid`, `buyer-contact`, `rename-picturefilename`, `rename-paid-event`,
+  `filter-orders-by-status`, `restock-on-cancel`. These have sandbox keys and earlier B runs, so B's failures on
+  them are already known.
+- **Test** (5): `cache-catalog-prices`, `reorder-past-order`, `digital-only-orders`, `unknown-product-rejected`,
+  `validate-create-item`. B has never been run on them; they are run once, after tuning, for the reported numbers.
+- Recorded as `"split"` in each `case.json`. `python -m cda.evals run --set dev --variant <label>` runs a split and
+  labels every run with a `variant` (the code version that made it); `python -m cda.evals report` compares variants,
+  averaging per case first so a case with more runs does not count more.
+- B gets several runs per case on dev, because two runs of one request at temperature 0 can diverge (D-26).
+
+**Why:** numbers measured on the cases B was tuned against would overstate it.
 
 ---
 

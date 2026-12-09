@@ -33,6 +33,7 @@ class RunRecord:
     saved_to: str | None = None
     tool_log: list[dict] = field(default_factory=list)      # B only: every tool call, its arguments and result
     case_id: str | None = None        # the eval case (evals/cases/<id>) this run is scored against, if any
+    variant: str | None = None        # label of the code version that made the run (e.g. baseline, fix1), set by cda.evals
 
 
 def check_paths(plan: ImpactPlan) -> list[str]:

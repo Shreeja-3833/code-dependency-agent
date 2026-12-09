@@ -1,5 +1,6 @@
 {
   "id": "restock-on-cancel",
+  "split": "dev",
   "request": "When an order is cancelled, Catalog should put the order's items back in stock (CatalogItem already has an AddStock method that is never used)",
   "releases": {},
   "kind": "trap",

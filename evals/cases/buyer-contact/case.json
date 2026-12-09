@@ -1,5 +1,6 @@
 {
   "id": "buyer-contact",
+  "split": "dev",
   "request": "add buyer phone and email to OrderStartedDomainEvent with 10 digit phone validation and email validation",
   "releases": {},
   "notes": "Internal to ordering: no package changes. core: OrderStartedDomainEvent gets BuyerPhoneNumber and BuyerEmail, validated in the event (exactly 10 digits; a plain email address). fix: the values travel from CreateOrderRequest through CreateOrderCommand and Order into the event; the handler stores them on Buyer (new properties, UpdateContactDetails for existing buyers), BuyerEntityTypeConfiguration maps them, migration AddBuyerContactDetails adds two nullable columns; tests that build orders, buyers or commands pass the new values, plus 8 validation test cases."

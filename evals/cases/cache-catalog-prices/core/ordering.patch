@@ -1,60 +1,46 @@
+diff --git a/src/Ordering.API/Apis/OrderServices.cs b/src/Ordering.API/Apis/OrderServices.cs
+index f31fcd5..ed8287f 100644
+--- a/src/Ordering.API/Apis/OrderServices.cs
++++ b/src/Ordering.API/Apis/OrderServices.cs
+@@ -2,10 +2,12 @@
+     IMediator mediator,
+     IOrderQueries queries,
+     IIdentityService identityService,
++    IProductPriceRepository productPrices,
+     ILogger<OrderServices> logger)
+ {
+     public IMediator Mediator { get; set; } = mediator;
+     public ILogger<OrderServices> Logger { get; } = logger;
+     public IOrderQueries Queries { get; } = queries;
+     public IIdentityService IdentityService { get; } = identityService;
++    public IProductPriceRepository ProductPrices { get; } = productPrices;
+ }
 diff --git a/src/Ordering.API/Apis/OrdersApi.cs b/src/Ordering.API/Apis/OrdersApi.cs
-index b164b95..e325152 100644
+index b164b95..8cc094a 100644
 --- a/src/Ordering.API/Apis/OrdersApi.cs
 +++ b/src/Ordering.API/Apis/OrdersApi.cs
-@@ -151,6 +151,7 @@ public static class OrdersApi
-             else
-             {
-                 services.Logger.LogWarning("CreateOrderCommand failed - RequestId: {RequestId}", requestId);
-+                return TypedResults.BadRequest("The order could not be created. A product's price may have changed: refresh the basket and try again.");
-             }
+@@ -127,6 +127,21 @@ public static class OrdersApi
+             return TypedResults.BadRequest("RequestId is missing.");
+         }
  
-             return TypedResults.Ok();
-diff --git a/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs b/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs
-index d3659eb..2057420 100644
---- a/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs
-+++ b/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs
-@@ -7,6 +7,7 @@ public class CreateOrderCommandHandler
-     : IRequestHandler<CreateOrderCommand, bool>
- {
-     private readonly IOrderRepository _orderRepository;
-+    private readonly IProductPriceRepository _productPriceRepository;
-     private readonly IIdentityService _identityService;
-     private readonly IMediator _mediator;
-     private readonly IOrderingIntegrationEventService _orderingIntegrationEventService;
-@@ -16,10 +17,12 @@ public class CreateOrderCommandHandler
-     public CreateOrderCommandHandler(IMediator mediator,
-         IOrderingIntegrationEventService orderingIntegrationEventService,
-         IOrderRepository orderRepository,
-+        IProductPriceRepository productPriceRepository,
-         IIdentityService identityService,
-         ILogger<CreateOrderCommandHandler> logger)
-     {
-         _orderRepository = orderRepository ?? throw new ArgumentNullException(nameof(orderRepository));
-+        _productPriceRepository = productPriceRepository ?? throw new ArgumentNullException(nameof(productPriceRepository));
-         _identityService = identityService ?? throw new ArgumentNullException(nameof(identityService));
-         _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
-         _orderingIntegrationEventService = orderingIntegrationEventService ?? throw new ArgumentNullException(nameof(orderingIntegrationEventService));
-@@ -28,6 +31,19 @@ public class CreateOrderCommandHandler
- 
-     public async Task<bool> Handle(CreateOrderCommand message, CancellationToken cancellationToken)
-     {
 +        // Refuse the order if a price in it is out of date: Catalog changed it after the basket was filled.
 +        // Products whose price never changed have no cached price and are accepted.
-+        var currentPrices = await _productPriceRepository.GetPricesAsync(message.OrderItems.Select(i => i.ProductId));
-+        var outdated = message.OrderItems
++        var items = request.Items ?? [];
++        var currentPrices = await services.ProductPrices.GetPricesAsync(items.Select(i => i.ProductId));
++        var outdated = items
 +            .Where(i => currentPrices.TryGetValue(i.ProductId, out var price) && price != i.UnitPrice)
++            .Select(i => i.ProductId)
 +            .ToList();
 +        if (outdated.Count > 0)
 +        {
-+            _logger.LogWarning("Refusing order of user {UserId}: outdated prices for products {ProductIds}",
-+                message.UserId, outdated.Select(i => i.ProductId));
-+            return false;
++            services.Logger.LogWarning("Refusing order of user {UserId}: outdated prices for products {ProductIds}",
++                request.UserId, outdated);
++            return TypedResults.BadRequest("A product's price has changed: refresh the basket and try again.");
 +        }
 +
-         // Add Integration event to clean the basket
-         var orderStartedIntegrationEvent = new OrderStartedIntegrationEvent(message.UserId);
-         await _orderingIntegrationEventService.AddAndSaveEventAsync(orderStartedIntegrationEvent);
+         using (services.Logger.BeginScope(new List<KeyValuePair<string, object>> { new("IdentifiedCommandId", requestId) }))
+         {
+             var createOrderCommand = new CreateOrderCommand(request.Items, request.UserId, request.UserName, request.City, request.Street,
 diff --git a/src/Ordering.API/Application/IntegrationEvents/EventHandling/ProductPriceChangedIntegrationEventHandler.cs b/src/Ordering.API/Application/IntegrationEvents/EventHandling/ProductPriceChangedIntegrationEventHandler.cs
 new file mode 100644
 index 0000000..d36a3f2

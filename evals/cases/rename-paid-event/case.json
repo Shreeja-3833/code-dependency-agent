@@ -1,5 +1,6 @@
 {
   "id": "rename-paid-event",
+  "split": "dev",
   "request": "Rename the integration event Ordering publishes when an order is paid from OrderStatusChangedToPaidIntegrationEvent to OrderPaidIntegrationEvent",
   "releases": {
     "eShop.Ordering.Contracts": "1.0.1"

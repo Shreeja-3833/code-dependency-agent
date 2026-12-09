@@ -1,5 +1,6 @@
 {
   "id": "filter-orders-by-status",
+  "split": "dev",
   "request": "Let users filter their order list by status, e.g. GET /api/orders?status=Shipped returns only their shipped orders; without the parameter every order is returned as today",
   "releases": {},
   "notes": "core: OrdersApi.GetOrdersByUserAsync takes an OrderStatus? status query parameter (nullable, so optional over HTTP, but a required C# argument) and passes it to IOrderQueries.GetOrdersFromUserAsync(userId, status), which OrderQueries implements with a Where on OrderStatus. fix: OrdersWebApiTest passes the new arguments and gains a test that the status reaches the query. Expected core breakpoints (checked locally, the sandbox decides): CS7036 in Ordering.UnitTests' OrdersWebApiTest.cs (the mock setup and the endpoint call). Ordering only; no contract or release."

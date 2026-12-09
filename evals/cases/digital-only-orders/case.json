@@ -1,5 +1,6 @@
 {
   "id": "digital-only-orders",
+  "split": "test",
   "request": "Add an IsDigital flag to catalog types (set in the catalog database). When Catalog confirms stock for an order, it should tell Ordering whether every item in the order is of a digital type, and Ordering should treat such a digital-only order as delivered as soon as it is paid instead of waiting for it to be shipped",
   "releases": {
     "eShop.Catalog.Contracts": "1.0.1"

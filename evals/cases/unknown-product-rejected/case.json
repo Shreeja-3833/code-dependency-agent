@@ -1,5 +1,6 @@
 {
   "id": "unknown-product-rejected",
+  "split": "test",
   "request": "When Catalog checks stock for an order and a product id does not exist in the catalog, treat that item as out of stock so the order is rejected, instead of silently skipping it and confirming the order",
   "releases": {},
   "notes": "core: Catalog's OrderStatusChangedToAwaitingValidationIntegrationEventHandler adds a ConfirmedOrderStockItem(productId, false) for an unknown product, so it publishes OrderStockRejected. No fix: no contract change (ConfirmedOrderStockItem already carries ProductId and HasStock), and Ordering's SetCancelledStatusWhenStockIsRejected names the product from its own order lines. Expected core breakpoints (checked locally, the sandbox decides): none; no test covers the stock check (Catalog has only functional tests). The key is the one handler file; a plan that also edits the contract or Ordering over-predicts."

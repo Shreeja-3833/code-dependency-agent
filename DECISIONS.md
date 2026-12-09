@@ -4,7 +4,7 @@ A log of the decisions behind this project: what was chosen, what else was on th
 Newest decisions go at the bottom. A decision that gets replaced stays in the log, marked
 **Superseded by D-n**.
 
-Status values: **Accepted**, **Superseded**, **Open** (not yet decided).
+Status values: **Accepted**, **Superseded**, **Rejected** (tried, measured and reverted).
 
 ---
 
@@ -30,7 +30,7 @@ and tests. Company code cannot be sent to OpenAI.
 - The user has an OpenAI key.
 - Pydantic AI returns typed output (`output_type=ImpactPlan`).
 - Pydantic AI has a `TestModel`, so tests run offline.
-- The provider can be swapped later.
+- Pydantic AI is model-agnostic, so the provider can be swapped.
 
 ---
 
@@ -92,7 +92,7 @@ including the 16 new contract tests.
 
 ### D-10 · Replace catalog product photos with a 34-byte placeholder · 2026-12-01 · Accepted
 **Why:** the 101 webp files made the bundles about 3 MB. They have no bearing on code impact.
-**Note:** the old 3 MB bundle is still in the GitHub history. See O-2.
+**Note:** the old 3 MB bundle stays in the GitHub history: rewriting history would break existing clones.
 
 ---
 
@@ -149,9 +149,10 @@ adds no dependencies, and it binds to 127.0.0.1 only.
 - breakpoints: precision and recall
 - workflow: LLM as judge
 
-### D-19 · Both approaches get the same system overview · 2026-12-01 · Accepted (fairness: see O-1)
+### D-19 · Both approaches get the same system overview · 2026-12-01 · Accepted
 They share the same `BASE_INSTRUCTIONS` and `system_overview()`: projects, published and consumed
 packages, the repo READMEs, and the release process. The approaches differ only in how they find code.
+The contracts README mentions the snapshot tests, which helps both approaches alike.
 
 ### D-20 · Approach A is top-12 chunks and one call, with no tools · 2026-12-01 · Accepted
 Runs use `temperature=0`. Every run is saved to `data/runs/`, together with the retrieved chunks,
@@ -194,11 +195,12 @@ The reference answer stores them on `Buyer` (entity, EF mapping, migration); the
 **Reading:** B reaches the code A cannot, but `gpt-4.1-mini` still follows the request's wording. It used
 graph tools only once reminded, and the bump came from not calling `package_info` on the changed symbol.
 
-### D-26 · Try O-3 options 1 and 3 together · 2026-12-05 · Accepted (user's choice)
-- **Option 1, graph notes:** `find_symbol` (exactly named types) and `read_file` attach a few lines per type:
+### D-26 · Graph notes and a shared storage rule · 2026-12-05 · Accepted (user's choice)
+B followed the request's wording (D-25) instead of the code. Two changes, tried together:
+- **Graph notes:** `find_symbol` (exactly named types) and `read_file` attach a few lines per type:
   package or internal, who creates it, who reads its data and what that code creates next, tests reaching it.
   Each type is noted once per run.
-- **Option 3, shared rule** in `BASE_INSTRUCTIONS` (A and B): data that has to be stored belongs on the entity
+- **Shared rule** in `BASE_INSTRUCTIONS` (A and B): data that has to be stored belongs on the entity
   that persists it, with its mapping and a migration; if the named place would not achieve the goal, plan the
   change that does and say why.
 - Also: Chroma access is serialised (parallel tool calls crashed it), B is asked to batch independent calls,
@@ -220,8 +222,7 @@ re-sent every time); the tools take under 2 ms and the run tracking happens afte
 - Tool budget 12 (was 25). Every live run had used the whole budget before answering (it never stopped on
   its own), so the budget set the number of round trips.
 
-**Why:** for now the goal is only to show the difference between the two approaches.
-**Later:** A and B will be compared on the same model and parameters.
+**Why:** A is the small-model baseline and B the stronger agent, to show the difference between the two approaches.
 
 | Run (gpt-4.1, budget 12) | Tool calls / requests | Tokens in | Latency | Result |
 | --- | --- | --- | --- | --- |
@@ -331,12 +332,12 @@ how the plan names tests. Unbuildable test projects say nothing about whether th
 
 **Why:** the user runs the pipelines with their own wording, so text matching would leave most runs unscored.
 
-### D-32 · Accuracy: correct over everything either side named · 2026-12-09 · Accepted (weights: see O-4)
+### D-32 · Accuracy: correct over everything either side named · 2026-12-09 · Accepted
 The scorer has no true negatives (no list of files that should stay untouched), so plain accuracy cannot be computed.
 - **Per part:** `accuracy = correct / (correct + extra + missed)` (the Jaccard index), for breakpoints and for code
   files. It is 100% only for an exact match, and an empty prediction of an empty key counts as exact.
   Unverifiable breakpoints are left out, as in precision.
-- **Per run:** the mean of breakpoint accuracy and code-file accuracy. Release files are left out because the
+- **Per run:** the mean of breakpoint accuracy and code-file accuracy, weighted equally. Release files are left out because the
   package bumps are mechanical.
 - Shown as a percentage: the first card of each run in the Scorer tab, a column in its averages table, and `acc` in
   the CLI report.
@@ -393,6 +394,13 @@ differ in shape so B can be measured on more than renames.
 
 **Why:** numbers measured on the cases B was tuned against would overstate it.
 
+**Result on test** (variant `final`, 3 runs per case, `evals/RESULTS.md`): B (gpt-4.1) 44%, A (gpt-4.1-mini) 21%.
+Bumps right: B 100%, A 87%. B's test score is 5 points under its dev score (49%), and its breakpoint P / R fell from
+52% / 80% to 21% / 28%. The test keys differ from dev's: two cases (`reorder-past-order`, `unknown-product-rejected`)
+have no breakpoints, so any breakpoint named is extra; 10 of `cache-catalog-prices`'s 11 are functional tests that fail
+at run time for want of a migration, which no dependency edge leads to (4%). `digital-only-orders` (12%) has two compile
+breakpoints: the Catalog handler and the contract round-trip test.
+
 
 ### D-35 · Answer checks for A and B: paths and package bumps · 2026-12-10 · Accepted (user's choice)
 `cda/guards.py` checks every ImpactPlan before it is accepted. A check that finds problems sends the plan back once,
@@ -434,16 +442,21 @@ files the full change edits, not core breakpoints: the core build stops at the f
 further downstream never compile there. The message therefore says "needs a change or breaks" and lets B choose.
 
 
-### D-37 · Shared rule: check that the request's situation can happen · 2026-12-10 · Accepted (user's choice)
+### D-37 · Shared rule: check that the request's situation can happen · 2026-12-10 · Rejected after measuring (reverted)
 One rule added to `BASE_INSTRUCTIONS`, so A and B get it alike: check that the situation the request relies on can
 actually happen (for example which states a method accepts or refuses). If the code shown proves it cannot, or that
 the goal is already met, answer no change (empty files, workflow and breakpoints) and explain why; otherwise plan
 the change. An empty plan passes every answer check (D-35, D-36).
 
-**Why:** on the trap `restock-on-cancel`, B planned the restock in every run (O-3): it followed how the code
+**Why:** on the trap `restock-on-cancel`, B planned the restock in every run: it followed how the code
 connects but not the status guard on `Order.SetCancelledStatus`. The risk is that both approaches give up on real
 changes, so the rule is measured on all dev cases, A and B, and reverted if the other cases lose more than the trap
 gains.
+
+**Result (dev, 3 runs per case, `evals/RESULTS.md` variant `rule`):** B (gpt-4.1) fell from 49% (`fix_3-4`) to 38%,
+lower on the trap (33% to 0%) and on four of the other five cases. A (gpt-4.1-mini) went from 27% (`fix_1-2`) to 25%:
+the trap rose from 17% to 33% and `rename-paid-event` fell from 55% to 31%. The rule was removed again, so the code is
+back to D-36: B's current numbers are `fix_3-4`, A's are `fix_1-2`.
 
 ---
 
@@ -453,37 +466,20 @@ gains.
 **Why:** after an unprompted commit, the user said: "don't commit anything unless I ask you to".
 
 ### D-23 · Update the design doc at the end · 2026-12-01 · Accepted
-**Why:** the user's call. The design doc's Scope still describes the contracts repo being packed as
-NuGet, which D-4 replaced, and its change-order text needs updating.
+**Why:** the user's call. Done on 2026-12-10: the changes are laid on the submitted design doc as tracked
+suggestions (insertions and deletions), so a reader sees what changed from the original.
 
 ---
 
-## Open questions
+## Upcoming improvements
 
-### O-1 · Is the shared system overview fair to the baseline? · Open
-The contracts README mentions the snapshot tests, which helps both approaches.
-**Options:**
-- keep the overview as it is
-- strip the READMEs
-- run both ways and report both
-
-### O-2 · Rewrite history to drop the old 3 MB bundle? · Open
-**Recommendation:** don't force-push. 3 MB is harmless, and rewriting history breaks existing clones.
-
-### O-3 · How to make B reach design-level answers? · Open (options 1 and 3 tried, see D-26)
-**Options:**
-- Better tools: make `find_symbol` and `read_file` attach a short graph summary (who consumes it, what it
-  feeds), so the graph is used without the model choosing to.
-- A stronger model for both A and B (keeps the comparison fair, costs more per run).
-- A shared rule in `BASE_INSTRUCTIONS` about where data must live to be stored (helps A and B alike).
-- Accept it, and measure it in the evals with a "request names the wrong place" category.
-- Before answering, look up the status guards of each aggregate the change depends on (which states a method refuses).
-
-**Evidence (2026-12-09):** on the trap `restock-on-cancel`, B (gpt-4.1) planned the restock: extend the Cancelled event
-with items, handle it in Catalog with `AddStock`. It did not notice that Catalog only removes stock when an order is
-Paid and that `Order.SetCancelledStatus` refuses Paid orders, so the restock would add stock that was never removed.
-B follows how the code connects, but not the business rules on those connections.
-
-### O-4 · How to weight breakpoints and files in overall accuracy? · Open
-D-32 weights them equally. Breakpoints are the main output of impact analysis, so the user may prefer e.g. 70/30.
-
+- **Business rules in the graph:** record which states a method refuses (for example `Order.SetCancelledStatus`
+  refuses Paid and Shipped orders) and show them in B's graph notes. On the trap `restock-on-cancel`, B follows how
+  the code connects but not the rules on those connections, and a prompt rule alone made it worse (D-37).
+- **A and B on the same model:** run A on gpt-4.1 as well, so the comparison separates retrieval from model size.
+- **Hybrid search:** keyword plus vector search (for example Qdrant) if failure analysis shows missed exact
+  identifiers.
+- **LLM as judge** for what the sandbox key cannot check: workflow order and the explanation of a no-change answer.
+- **The change-policy guardrail and adversarial cases** from the design doc: block risky diffs (removing auth,
+  deleting or skipping tests, editing build scripts) and measure it on injection and harmful-request cases.
+- **A larger eval set** with more runs per case, so differences between variants are clear of run-to-run noise.

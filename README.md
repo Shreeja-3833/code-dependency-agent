@@ -12,7 +12,8 @@ Rules for working in the repo are in [AGENTS.md](AGENTS.md); why things are the 
 | Path | What |
 | --- | --- |
 | `ingestion/` | C# Roslyn tool: extracts symbols, cross-repo references, test coverage |
-| `cda/` | Python: graph + vector index, RAG baseline (A), agent (B), run records, sandbox, scorer, inspector UI. Next: more eval cases |
+| `cda/` | Python: graph + vector index, RAG baseline (A), agent (B), answer checks, run records, sandbox, scorer, batch evals, inspector UI |
+| `evals/` | Eval cases (`cases/`) and tracked results (`RESULTS.md`) |
 | `data/` | eShop split into 3 repos + generated indexes (git-ignored) |
 | `tests/` | pytest |
 
@@ -102,8 +103,18 @@ After 12 tool calls the tools tell it to answer; repeated calls are refused, and
 answers without checking dependents or covering tests. A and B share the same base instructions and system
 overview (`cda/prompts.py`). Runs are saved to `data/runs/` with the full tool log (`cda/runs.py`).
 
-A runs on the smaller model on purpose, as the baseline; comparing both on the same model comes later
-(DECISIONS.md, D-27). Runs of B take about 20 to 32 s.
+A runs on the smaller model on purpose, as the baseline (DECISIONS.md, D-27). Runs of B take about 20 to 32 s.
+
+## Answer checks
+
+Before a plan is accepted, `cda/guards.py` checks it and sends it back once, with the reasons, if it fails:
+
+- **A and B** (D-35): every file must exist unless the plan marks it `new_file`, and package bumps must match the
+  contract files that change (a bump with no contract change, or a contract change with no bump).
+- **B only** (D-36), from the dependency graph: files that construct, call or read what the plan changes but are not
+  in it (B decides whether each needs a change or breaks), and breakpoints no dependency connects to the change.
+
+The checks never edit a plan; one that still fails is scored as it is. Messages sent back are saved as `checks_sent`.
 
 ## Sandbox: ground truth
 
@@ -145,3 +156,20 @@ core phase. It prints precision, recall and accuracy per run and per approach, a
 
 Accuracy is correct ÷ (correct + extra + missed), for breakpoints and for code files; a run's accuracy is the mean of
 the two (D-32). In the Scorer tab, pick a case and press **Score latest run** to score its newest run of A and of B.
+
+## Evals
+
+```sh
+.venv/bin/python -m cda.evals run --set dev --approach both --runs 3 --variant <label>
+.venv/bin/python -m cda.evals report --set dev --save --variant <label> --note "<what changed>"
+```
+
+The cases are split into 6 dev cases, used to improve B, and 5 test cases, run once at the end (D-34). Every run is
+labelled with a `variant`; the report averages per case and then across cases, and `--save` writes the variant's
+section to `evals/RESULTS.md`, the tracked record of every result.
+
+| Set (3 runs per case) | B, `gpt-4.1` | A, `gpt-4.1-mini` |
+| --- | --- | --- |
+| dev, before the answer checks | 41% | 22% |
+| dev, with the answer checks (D-35, D-36) | 49% | 27% |
+| **test, final** | **44%** | **21%** |

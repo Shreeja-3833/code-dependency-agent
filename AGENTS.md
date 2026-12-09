@@ -133,29 +133,21 @@ retrievers.
 - C# in `ingestion/` must build with zero warnings. If you change the id scheme or the JSON shape,
   update `cda/graph.py` and its tests in the same change.
 
-## Status (2026-12-09)
+## Status (2026-12-10)
 
 Done:
 
-- the split
-- bundles and bootstrap
-- Roslyn ingestion, the graph and the vector index
+- the split, bundles and bootstrap
+- Roslyn ingestion, the graph (with data-flow edges, D-28) and the vector index
 - the inspector UI: Runs (A or B, saved runs, B's tool calls), Sandbox and Scorer tabs (D-31)
-- Approach A
-- The sandbox (D-29)
-- The scorer (D-30): precision and recall per run and per approach, plus accuracy (D-32); a "Score latest run" button
-- Approach B on gpt-4.1 with a 12-call budget (D-27) and data-flow graph notes (D-28): runs take 20-32 s
-- The eval set: 11 cases (D-33). Six have sandbox answer keys (`rename-orderid`, `buyer-contact`,
-  `rename-picturefilename`, `rename-paid-event`, `filter-orders-by-status`, `restock-on-cancel`); five are written and
-  checked locally but not yet run in the sandbox (`cache-catalog-prices`, `reorder-past-order`, `digital-only-orders`,
-  `unknown-product-rejected`, `validate-create-item`)
-- First B results on the new cases (gpt-4.1, one run each): `rename-paid-event` 55% accuracy (2 of 3 breakpoints),
-  `filter-orders-by-status` 40% (all files, but missed the unit test that stops compiling), `restock-on-cancel` 0%
-  (planned the restock without noticing that a paid order cannot be cancelled; see O-3)
+- Approach A (gpt-4.1-mini) and Approach B (gpt-4.1, 12-call budget, graph notes; D-27, D-28)
+- the sandbox (D-29) and the scorer: precision, recall and accuracy (D-30, D-32), and whether the package bumps are right
+- the eval set: 11 cases with sandbox answer keys (D-33), split into 6 dev and 5 test cases (D-34)
+- batch evals and tracked results: `cda.evals` and `evals/RESULTS.md`
+- answer checks: paths and package bumps for A and B (D-35); missed impact and unsupported breakpoints for B (D-36)
+- dev results (3 runs per case): B 41% at baseline to 49% with the checks; A 22% to 27%; "bumps right" 67% to 83% for B
+  and 50% to 83% for A. A shared "can the situation happen" rule was measured and reverted (D-37).
+- test results (variant `final`, 5 cases never used for tuning, 3 runs each): B (gpt-4.1) 44%, A (gpt-4.1-mini) 21%;
+  bumps right 100% for B and 87% for A.
 
-Next:
-
-1. The user runs the five remaining cases in the sandbox, then A and B on every case.
-2. Split the cases into dev and test before tuning B, so the reported numbers are not tuned to the cases.
-3. Improve B (O-3), measured on the eval set.
-4. Update the design doc.
+Upcoming improvements are listed at the end of DECISIONS.md.

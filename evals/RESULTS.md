@@ -4,6 +4,28 @@ Written by `python -m cda.evals report --save --variant <label>`, one section pe
 Saving a variant again replaces its section. Raw runs are in `data/runs/` (git-ignored); the scoring rules are in
 DECISIONS.md D-30 and D-32, the dev/test split in D-34. Accuracy is averaged per case first, then across cases.
 
+<!-- variant:final set:test -->
+## final · test · 2026-12-10
+
+Models: A `gpt-4.1-mini`, B `gpt-4.1`. Cases: 5.
+
+Final: B as of D-36, A as of D-35; test cases never used for tuning
+
+| Approach | Model | Cases | Runs | Accuracy | Breakpoints acc | Breakpoints P / R | Code files acc | Code files P / R | Bumps right | Latency | Tokens in |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B | `gpt-4.1` | 5 | 15 | **44%** | 49% | 21% / 28% | 39% | 61% / 42% | 100% | 22 s | 71,118 |
+| A | `gpt-4.1-mini` | 5 | 15 | **21%** | 7% | 0% / 0% | 36% | 67% / 38% | 87% | 16 s | 8,546 |
+
+Accuracy per case:
+
+| Case | B | A |
+| --- | --- | --- |
+| `cache-catalog-prices` | 4% | 0% |
+| `digital-only-orders` | 12% | 8% |
+| `reorder-past-order` | 46% | 35% |
+| `unknown-product-rejected` | 100% | 50% |
+| `validate-create-item` | 58% | 12% |
+
 <!-- variant:rule set:dev -->
 ## rule · dev · 2026-12-10
 

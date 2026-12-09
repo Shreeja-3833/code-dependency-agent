@@ -1,0 +1,36 @@
+diff --git a/src/Ordering.Domain/Events/OrderStartedDomainEvent.cs b/src/Ordering.Domain/Events/OrderStartedDomainEvent.cs
+index a1397b3..e8a0c00 100644
+--- a/src/Ordering.Domain/Events/OrderStartedDomainEvent.cs
++++ b/src/Ordering.Domain/Events/OrderStartedDomainEvent.cs
+@@ -1,4 +1,5 @@
+-﻿
++﻿using System.Net.Mail;
++
+ namespace eShop.Ordering.Domain.Events;
+ 
+ /// <summary>
+@@ -8,4 +9,23 @@ public record class OrderStartedDomainEvent(
+     Order Order, 
+     string UserId,
+     string UserName,
+-    string PaymentToken) : INotification;
++    string PaymentToken,
++    string BuyerPhoneNumber,
++    string BuyerEmail) : INotification
++{
++    public string BuyerPhoneNumber { get; init; } = IsValidPhoneNumber(BuyerPhoneNumber)
++        ? BuyerPhoneNumber
++        : throw new ArgumentException("The buyer's phone number must be exactly 10 digits.", nameof(BuyerPhoneNumber));
++
++    public string BuyerEmail { get; init; } = IsValidEmail(BuyerEmail)
++        ? BuyerEmail
++        : throw new ArgumentException("The buyer's email address is not valid.", nameof(BuyerEmail));
++
++    private static bool IsValidPhoneNumber(string phoneNumber) =>
++        phoneNumber is { Length: 10 } && phoneNumber.All(char.IsAsciiDigit);
++
++    private static bool IsValidEmail(string email) =>
++        !string.IsNullOrWhiteSpace(email)
++        && MailAddress.TryCreate(email, out var address)
++        && address.Address == email;
++}

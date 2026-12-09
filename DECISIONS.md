@@ -317,6 +317,20 @@ how the plan names tests. Unbuildable test projects say nothing about whether th
 | A, gpt-4.1-mini, k=12 | 1 | 1.00 / 0.17 | 1.00 / 0.33 | 0.00 / 0.00 |
 | B, gpt-4.1, budget 12 | 2 | 0.71 / 0.83 | 0.57 / 0.83 | 0.58 / 1.00 |
 
+### D-31 · Runs are linked to cases explicitly; Sandbox and Scorer tabs · 2026-12-08 · Accepted
+- **Linking:** a run's request text does not have to match the case's wording. `RunRecord.case_id` names the case
+  a run is scored against. It is set when the run starts (`--case <id>` on either CLI, or the case picker in the Runs
+  tab) or afterwards (`python -m cda.score link <run> <case>`, or the "Runs not linked to a case" table in the
+  Scorer tab). The scorer matches by `case_id` first, then by exact request text (so older runs still count).
+- **Sandbox tab:** lists the cases with their patches and their newest results, and starts `python -m cda.sandbox run`
+  in the background (one run at a time, without the `OPENAI_*` variables), showing its log as it runs.
+- **Scorer tab:** the answer key of a case (what breaks, which files the reference change touches), then A and B side
+  by side: scores, a short summary written from the score (found, missed, wrong), and every predicted breakpoint and
+  file marked right, wrong, unverifiable or missed.
+- Sandbox runs are started by the user (Sandbox tab or CLI), not by the coding agent; the agent only adds cases.
+
+**Why:** the user runs the pipelines with their own wording, so text matching would leave most runs unscored.
+
 ---
 
 ## Process

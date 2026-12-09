@@ -74,8 +74,9 @@ After committing changes inside a split repo, run `scripts/export_bundles.py` an
 
 Tabs: Overview (counts, projects, packages), Chunks (raw code, embedded text, stored vector, nearest
 neighbours), Vector space (PCA map of all embeddings), Search (Approach A's retrieval), Impact (graph
-dependents, covering tests, package consumers), Runs (A / B): start a run of either approach and browse saved
-runs, with B's tool calls in order, Run ingest.
+dependents, covering tests, package consumers), Runs (A / B): start a run of either approach (optionally for an
+eval case) and browse saved runs, with B's tool calls in order, Sandbox: the eval cases, their patches and results,
+and a button that runs the sandbox, Scorer: A and B side by side against a case's answer key, Run ingest.
 
 ## Approach A: RAG baseline
 
@@ -126,7 +127,8 @@ saved to `data/sandbox/results/`.
 .venv/bin/python -m cda.score
 ```
 
-Matches each saved run of A or B to its case by the request text, and compares the run with the sandbox's answer key:
+Matches each saved run of A or B to its case (by the `case_id` set with `--case`, in the Runs tab, or with
+`python -m cda.score link <run> <case>`; otherwise by exact request text), and compares the run with the sandbox's answer key:
 `files_to_change` against the files the full reference change touched, and `breakpoints` against what failed in the
 core phase. It prints precision and recall per run and per approach, and saves the report to `data/scores/`
 (DECISIONS.md, D-30).

@@ -35,7 +35,7 @@ Ground truth comes from the sandbox (`cda/sandbox.py`): it applies a reference c
 | `cda/score.py` | Scores saved runs against the sandbox's answer key (D-30) → `data/scores/` |
 | `evals/cases/` | Eval cases: `case.json` plus `core/` and `fix/` patches per repo |
 | `cda/runs.py` | `RunRecord`, `check_paths`, saving runs to `data/runs/` (shared by A and B) |
-| `cda/ui/` | Local inspector UI (stdlib `http.server`, binds 127.0.0.1:8765 only) |
+| `cda/ui/` | Local inspector UI (stdlib `http.server`, binds 127.0.0.1:8765 only): ingestion, runs of A/B, Sandbox and Scorer tabs |
 | `ingestion/CodeGraph/` | C# Roslyn extractor (net11.0, warnings are errors) → `data/index/codegraph.json` |
 | `scripts/split_eshop.py` | Rebuilds the three repos and the feed from upstream eShop (rarely needed) |
 | `scripts/bootstrap.py` | Restores `data/` from `fixtures/` (the normal way to get the repos) |
@@ -52,12 +52,13 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python scripts/bootstrap.py [--test]     # restore data/repos + data/feed (Docker needed for --test)
 .venv/bin/python -m cda.ingest [--skip-extract] [--skip-embed]
 .venv/bin/python -m pytest tests                   # must pass before you hand work back
-.venv/bin/python -m cda.rag_baseline "<request>" [--k 12]
-.venv/bin/python -m cda.agent "<request>" [--max-tool-calls 12]
+.venv/bin/python -m cda.rag_baseline "<request>" [--k 12] [--case <id>]
+.venv/bin/python -m cda.agent "<request>" [--max-tool-calls 12] [--case <id>]
 .venv/bin/python -m cda.ui                         # http://127.0.0.1:8765
 .venv/bin/python -m cda.sandbox warm               # once: pull the SDK image, fill the offline NuGet cache (Docker needed)
 .venv/bin/python -m cda.sandbox run evals/cases/<id> [--phase core|full|both] [--skip-host] [--keep]
 .venv/bin/python -m cda.score [--case <id>] [--no-save]
+.venv/bin/python -m cda.score link <run file> <case id|->   # link a saved run to a case (or unlink)
 ```
 
 Use `.venv/bin/python` and not the system Python. Tests that need `codegraph.json` skip themselves
@@ -99,7 +100,8 @@ retrievers.
   code and, by decision (D-27), in model: A is the small-model RAG baseline (`OPENAI_MODEL`, gpt-4.1-mini),
   B runs on `OPENAI_AGENT_MODEL` (gpt-4.1). Always name the model when reporting results. Nothing else may
   help one approach and not the other.
-- A case's `request` must be the exact text A and B are run with: that is how the scorer finds their runs.
+- A run is scored against a case through its `case_id` (D-31); the request wording may differ from the case's.
+- Coding agents add cases but do not start sandbox runs; the user starts them (Sandbox tab or CLI).
 - A sandbox case's `full` phase must pass every test before the case is used. Write patches with `git diff` from
   the repo root, against a fresh clone of the bundle. Version bumps come from `releases` in `case.json`, not from the patches.
 - Never point the host tier at model-written patches; it runs outside the container (D-29).
@@ -121,8 +123,9 @@ Done:
 - Roslyn ingestion, the graph and the vector index
 - the inspector UI, including a Runs tab that runs A or B and shows saved runs (B with its tool calls)
 - Approach A
-- The sandbox (D-29), with one case (`rename-orderid`) that reproduces the manual check
-- The scorer (D-30): files and breakpoints precision/recall per run and per approach
+- The sandbox (D-29), with three cases: `rename-orderid` (contract change across repos), `buyer-contact` and `rename-picturefilename` (internal changes with an EF migration)
+- The scorer (D-30): files and breakpoints precision/recall per run and per approach; runs linked to cases by `case_id`
+- Sandbox and Scorer tabs in the UI (D-31)
 - Approach B on gpt-4.1 with a 12-call budget (D-27) and data-flow graph notes (D-28): runs take 20-32 s.
   Finds both real breakpoints of the OrderId rename, and gave the reference answer on the buyer request
   in one of two runs; see O-3

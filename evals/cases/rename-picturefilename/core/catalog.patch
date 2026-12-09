@@ -1,0 +1,13 @@
+diff --git a/src/Catalog.API/Model/CatalogItem.cs b/src/Catalog.API/Model/CatalogItem.cs
+index 80ddcc6..7ccebe8 100644
+--- a/src/Catalog.API/Model/CatalogItem.cs
++++ b/src/Catalog.API/Model/CatalogItem.cs
+@@ -15,7 +15,7 @@ public class CatalogItem
+ 
+     public decimal Price { get; set; }
+ 
+-    public string? PictureFileName { get; set; }
++    public string? ImgFileName { get; set; }
+ 
+     public int CatalogTypeId { get; set; }
+ 

@@ -77,7 +77,8 @@ def test_breakpoints_match_by_file_or_test_name_and_skip_unbuildable_projects(wo
         ("ordering", "tests/Ordering.UnitTests/HandlerTests.cs", "HandlerTests.Works", "test"),     # cannot be checked
     ])["plan"]["breakpoints"], key)
     assert len(result["hits"]) == 2 and result["missed"] == []
-    assert result["extra"] == [f"catalog/{HANDLER} Handler.Handle (compile)"]
+    assert [i["label"] for i in result["extra"]] == [f"catalog/{HANDLER} Handler.Handle (compile)"]
+    assert result["hits"][0]["matches"] == [f"ordering/{HANDLER} (compile error)"]
     assert len(result["unverifiable"]) == 1
     assert result["precision"] == 0.667 and result["recall"] == 1.0
 
@@ -111,3 +112,15 @@ def test_case_without_sandbox_result_is_skipped(world, tmp_path):
     cases, _, repos, runs = world
     report = score.score_all(cases, runs, tmp_path / "empty", repos)
     assert "c1" in report.skipped and report.rows == []
+
+
+def test_accuracy_counts_correct_over_everything_either_side_named(world):
+    cases, results, repos, _ = world
+    key = score.load_key(cases / "c1", results, repos)
+    row = score.score_run(run([("catalog", "src/Catalog.Contracts/Event.cs"), ("catalog", "src/Nope.cs")],
+                              [("ordering", HANDLER, "Handler.Handle", "compile"),
+                               ("catalog", HANDLER, "Handler.Handle", "compile")]), key)
+    assert row["breakpoints"]["accuracy"] == 0.333      # 1 found / (1 found + 1 extra + 1 missed)
+    assert row["code_files"]["accuracy"] == 0.25        # 1 / (1 + 1 extra + 2 missed code files)
+    assert row["accuracy"] == 0.291                 # mean of the two
+    assert score.accuracy(0, 0, 0) == 1.0               # nothing predicted for a change that breaks nothing

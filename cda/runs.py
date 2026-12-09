@@ -11,6 +11,7 @@ from cda.prompts import known_file
 from cda.schema import ImpactPlan
 
 RUNS_DIR = ROOT / "data" / "runs"
+RUN_FILE = re.compile(r"^[A-Za-z0-9._-]+\.json$")   # a bare file name in RUNS_DIR, nothing that walks out of it
 
 
 @dataclass
@@ -31,6 +32,7 @@ class RunRecord:
     error: str | None = None
     saved_to: str | None = None
     tool_log: list[dict] = field(default_factory=list)      # B only: every tool call, its arguments and result
+    case_id: str | None = None        # the eval case (evals/cases/<id>) this run is scored against, if any
 
 
 def check_paths(plan: ImpactPlan) -> list[str]:
@@ -39,6 +41,17 @@ def check_paths(plan: ImpactPlan) -> list[str]:
     paths |= {(s.repo, f) for s in plan.workflow for f in s.files}
     paths |= {(b.repo, b.file) for b in plan.breakpoints}
     return sorted(f"{repo}/{file}" for repo, file in paths if not known_file(repo, file))
+
+
+def link_case(name: str, case_id: str | None) -> dict:
+    """Sets (or clears, with None) the case a saved run is scored against. name: a file name in RUNS_DIR."""
+    path = RUNS_DIR / name
+    if not RUN_FILE.match(name) or not path.is_file():
+        raise ValueError(f"no such run: {name!r}")
+    record = json.loads(path.read_text())
+    record["case_id"] = case_id
+    path.write_text(json.dumps(record, indent=2))
+    return record
 
 
 def save(record: RunRecord, started: datetime) -> None:

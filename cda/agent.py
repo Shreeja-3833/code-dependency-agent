@@ -481,7 +481,7 @@ def tool_log(messages) -> list[dict]:
 
 def run(request: str, model: Model | str | None = None, max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS,
         retriever: Callable[[str, int, str | None], list[SearchHit]] | None = None,
-        graph: CodeGraph | None = None, save: bool = True) -> RunRecord:
+        graph: CodeGraph | None = None, save: bool = True, case_id: str | None = None) -> RunRecord:
     settings = get_settings()
     model = model or f"openai:{settings.agent_model}"
     doc = json.loads(CODEGRAPH_JSON.read_text())
@@ -495,7 +495,7 @@ def run(request: str, model: Model | str | None = None, max_tool_calls: int = DE
     record = RunRecord(
         approach="agent", request=request, model=model if isinstance(model, str) else model.model_name, k=None,
         started_at=started.isoformat(timespec="seconds"), latency_s=0.0, input_tokens=0, output_tokens=0,
-        requests=0, tool_calls=0, retrieved=[], plan=None)
+        requests=0, tool_calls=0, retrieved=[], plan=None, case_id=case_id)
     # The soft budget in _spend asks the model to stop; these hard limits only catch a model that ignores it.
     limits = UsageLimits(tool_calls_limit=max_tool_calls + 10, request_limit=max_tool_calls + 15)
     with capture_run_messages() as messages:
@@ -520,8 +520,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("request", help="the change request, in plain language")
     parser.add_argument("--max-tool-calls", type=int, default=DEFAULT_MAX_TOOL_CALLS)
+    parser.add_argument("--case", help="the eval case this run is scored against (evals/cases/<id>)")
     args = parser.parse_args()
-    record = run(args.request, max_tool_calls=args.max_tool_calls)
+    record = run(args.request, max_tool_calls=args.max_tool_calls, case_id=args.case)
     print("\nTool calls:")
     for i, c in enumerate(record.tool_log, 1):
         print(f"  {i:>2}. {c['tool']}({', '.join(f'{k}={v!r}' for k, v in c['args'].items())})  -> {c['result_chars']} chars")

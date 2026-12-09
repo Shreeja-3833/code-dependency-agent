@@ -76,13 +76,20 @@
   textarea { font: inherit; width: 100%; min-height: 64px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); resize: vertical; }
   .rag-section { margin-top: 18px; } .rag-section h2 { margin-bottom: 6px; }
   .invented { color: var(--warn); } .invented code { text-decoration: underline wavy var(--warn); }
+  .mark { display: inline-block; min-width: 18px; font-weight: 700; }
+  .mark.hit { color: var(--good); } .mark.miss { color: var(--warn); } .mark.unk { color: var(--quiet); }
+  ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 2px 0; }
+  .path, ul.plain code, ul.plain li { overflow-wrap: anywhere; word-break: break-word; }
+  td.nowrap { white-space: nowrap; }
+  .verdict { font-weight: 600; } .verdict.ok { color: var(--good); } .verdict.no { color: var(--warn); }
+  .colhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
   .item .req { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 </style>
 </head>
 <body>
 <header>
   <h1>Ingestion Inspector</h1>
-  <p>What <code>python -m cda.ingest</code> produced: Roslyn chunks, the Chroma vector index, impact queries on the dependency graph, and runs of Approach A (RAG baseline) and Approach B (agent).</p>
+  <p>What <code>python -m cda.ingest</code> produced: Roslyn chunks, the Chroma vector index, impact queries on the dependency graph, runs of Approach A (RAG baseline) and Approach B (agent), the sandbox that produces each eval case's answer key, and the scores.</p>
   <nav id="tabs">
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="chunks">Chunks</button>
@@ -90,6 +97,8 @@
     <button data-tab="search">Search</button>
     <button data-tab="impact">Impact</button>
     <button data-tab="rag">Runs (A / B)</button>
+    <button data-tab="sandbox">Sandbox</button>
+    <button data-tab="scorer">Scorer</button>
     <button data-tab="ingest">Run ingest</button>
   </nav>
 </header>
@@ -150,6 +159,7 @@
       <div class="filters" style="margin:8px 0 0">
         <select id="rapproach"><option value="rag">A · RAG baseline</option><option value="agent">B · agent</option></select>
         <label class="sub" id="rk-wrap">chunks (k) <select id="rk"><option>5</option><option>8</option><option selected>12</option><option>20</option><option>30</option></select></label>
+        <label class="sub" title="Links the run to an eval case so the Scorer can grade it. The request text does not have to match the case's wording.">case (for scoring) <select id="rcase"><option value="">none</option></select></label>
         <label class="sub" id="rt-wrap" hidden>max tool calls <select id="rt"><option>6</option><option>8</option><option selected>12</option><option>20</option></select></label>
         <button class="act" id="rgo">Run</button>
         <span class="sub" id="rstatus"></span>
@@ -159,6 +169,21 @@
       <div><div class="sub" id="rcount"></div><div class="panel list" id="rruns"><p class="help" style="padding:12px">Loading…</p></div></div>
       <div class="panel" id="rresult"><p class="help">Pick a saved run, or run a new request.</p></div>
     </div>
+  </section>
+
+  <section id="sandbox">
+    <p class="help">The sandbox produces the <b>answer key</b> for an eval case by making the change for real. It clones fresh copies of the three repos, applies the case's patches, releases any changed package, then builds and runs every test. Phase <b>core</b> applies only the requested change: what fails to compile and which tests fail is the key for <i>breakpoints</i> (so "failures" are expected there). Phase <b>full</b> adds the fixes: every test must pass, which proves the reference change is right; its changed files are the key for <i>files to change</i>. Unit and contract tests run in an offline container; functional tests run on this machine (Docker must be running). A run takes about a minute per phase. Cases live in <code>evals/cases/</code>.</p>
+    <div class="split">
+      <div><div class="sub" id="sbcount"></div><div class="panel list" id="sbcases"><p class="help" style="padding:12px">Loading…</p></div></div>
+      <div class="panel" id="sbdetail"><p class="help">Pick a case on the left.</p></div>
+    </div>
+  </section>
+
+  <section id="scorer">
+    <p class="help">Grades saved runs of A and B against a case's answer key. A run belongs to a case when it was started with that case selected (Runs tab, or <code>--case</code>), when it was linked below, or when its request text is exactly the case's request. <span class="mark hit">✓</span> real, <span class="mark miss">✗</span> wrong (did not break / not touched by the reference change), <span class="mark unk">?</span> cannot be checked (its test project did not build after the change). Precision: how many predictions were right. Recall: how many of the real ones were found.</p>
+    <div class="filters"><select id="sccase"></select><button class="act" id="sclatest" title="Re-score this case from disk and show its newest run of A and of B">Score latest run</button><button class="act secondary" id="screload">Reload</button><span class="sub" id="scstatus"></span></div>
+    <div id="scbody"><p class="help">Loading…</p></div>
+    <div class="panel" id="scunlinked" style="margin-top:20px" hidden></div>
   </section>
 
   <section id="ingest">
@@ -189,7 +214,7 @@ document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab
 function showTab(name) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll("main section").forEach(s => s.classList.toggle("on", s.id === name));
-  if (!loaded[name]) { loaded[name] = true; ({overview: loadOverview, chunks: loadChunks, space: loadSpace, rag: loadRuns})[name]?.(); }
+  if (!loaded[name]) { loaded[name] = true; ({overview: loadOverview, chunks: loadChunks, space: loadSpace, rag: loadRuns, sandbox: loadSandbox, scorer: loadScores})[name]?.(); }
 }
 
 // ---------------------------------------------------------------- overview
@@ -378,14 +403,27 @@ $("#rgo").onclick = startRun;
 $("#rapproach").onchange = () => { const b = $("#rapproach").value === "agent"; $("#rk-wrap").hidden = b; $("#rt-wrap").hidden = !b; };
 const approachTag = a => a === "agent" ? `<span class="tag ok">B · agent</span>` : `<span class="tag">A · RAG</span>`;
 $("#rq").onkeydown = e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") startRun(); };
+let caseList = [];
+async function loadCaseOptions() {
+  try { caseList = await api("/api/cases"); } catch (e) { caseList = []; }
+  const keep = $("#rcase").value;
+  $("#rcase").innerHTML = `<option value="">none</option>` + caseList.map(c => `<option value="${esc(c.id)}">${esc(c.id)}</option>`).join("");
+  $("#rcase").value = keep;
+}
+$("#rcase").onchange = () => {
+  const c = caseList.find(c => c.id === $("#rcase").value);
+  if (c && !$("#rq").value.trim()) $("#rq").value = c.request;
+};
+const caseTag = id => id ? `<span class="tag ok" title="scored against this eval case">case ${esc(id)}</span>` : "";
 async function loadRuns() {
   const el = $("#rruns");
+  loadCaseOptions();
   try {
     const runs = await api("/api/runs");
     $("#rcount").textContent = `${runs.length} saved run${runs.length === 1 ? "" : "s"} in data/runs`;
     el.innerHTML = runs.length ? runs.map(r => `<div class="item ${r.name === currentRun ? "sel" : ""}" data-name="${esc(r.name)}">
         <div class="req">${esc(r.request)}</div>
-        <div class="meta">${approachTag(r.approach)}${esc(new Date(r.started_at).toLocaleString())} · ${r.approach === "agent" ? `${r.tool_calls} tool calls` : `k=${r.k}`} · ${r.latency_s}s
+        <div class="meta">${approachTag(r.approach)}${caseTag(r.case_id)}${esc(new Date(r.started_at).toLocaleString())} · ${r.approach === "agent" ? `${r.tool_calls} tool calls` : `k=${r.k}`} · ${r.latency_s}s
         ${r.error ? `<span class="tag no">error</span>` : `· ${r.files} files · ${r.breakpoints} breakpoints`}
         ${r.unknown_files ? `<span class="tag no">${r.unknown_files} invented</span>` : ""}</div></div>`).join("")
       : `<p class="help" style="padding:12px">No runs yet. Run a request above, or <code>python -m cda.rag_baseline "…"</code> / <code>python -m cda.agent "…"</code>.</p>`;
@@ -406,6 +444,7 @@ async function startRun() {
   btn.disabled = true;
   status.textContent = approach === "agent" ? "The agent is exploring the code… (up to a minute)" : "Retrieving chunks and asking the model… (about 10 s)";
   const body = approach === "agent" ? {request, approach, max_tool_calls: Number($("#rt").value)} : {request, approach, k: Number($("#rk").value)};
+  body.case = $("#rcase").value || null;
   try {
     const r = await api("/api/run", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     status.textContent = r.run.error ? "Finished with an error (saved)." : "Done.";
@@ -431,7 +470,7 @@ function renderRun(r) {
       <div class="card"><b>${p ? p.breakpoints.length : "–"}</b><span>breakpoints</span></div>
       <div class="card"><b class="${invented.size ? "invented" : ""}">${invented.size}</b><span>invented paths</span></div>
     </div>
-    <div class="kv"><div>Model</div><div><code>${esc(r.model)}</code></div><div>Started</div><div>${esc(new Date(r.started_at).toLocaleString())}</div>
+    <div class="kv"><div>Model</div><div><code>${esc(r.model)}</code></div><div>Eval case</div><div>${r.case_id ? caseTag(r.case_id) : `<span class="sub">none (link it in the Scorer tab)</span>`}</div><div>Started</div><div>${esc(new Date(r.started_at).toLocaleString())}</div>
       ${r.saved_to ? `<div>Saved to</div><div><code>${esc(r.saved_to)}</code></div>` : ""}</div>`;
   if (r.error) html += `<p class="err">${esc(r.error)}</p>`;
   if (p) {
@@ -465,6 +504,230 @@ function renderRun(r) {
       ${h.in_index ? `<a href="#" class="open" data-id="${esc(h.id)}">open chunk</a>` : `<span class="sub">chunk changed since this run</span>`}</td></tr>`).join("")}</table>`);
   el.innerHTML = html;
   el.querySelectorAll("a.open").forEach(a => a.onclick = e => { e.preventDefault(); openChunk(a.dataset.id); });
+}
+
+// ---------------------------------------------------------------- sandbox
+let sbCase = null, sbPoll = null;
+const fmtWhen = t => t ? new Date(t).toLocaleString() : "";
+const phaseVerdict = r => r.phase === "core"
+  ? (r.error ? `<span class="verdict no">error</span>` : `<span class="verdict">${r.breakpoints} breakpoint${r.breakpoints === 1 ? "" : "s"} recorded</span>`)
+  : (r.passed ? `<span class="verdict ok">✓ all tests pass</span>` : `<span class="verdict no">✗ reference change fails</span>`);
+async function loadSandbox() {
+  const el = $("#sbcases");
+  try {
+    const cases = await api("/api/cases");
+    $("#sbcount").textContent = `${cases.length} case${cases.length === 1 ? "" : "s"} in evals/cases`;
+    el.innerHTML = cases.map(c => `<div class="item ${c.id === sbCase ? "sel" : ""}" data-id="${esc(c.id)}">
+        <div class="sym">${esc(c.id)}</div><div class="req">${esc(c.request)}</div>
+        <div class="meta">${c.key.ready ? `<span class="tag ok">answer key ready</span>` : `<span class="tag no">no answer key</span>`}
+        ${Object.keys(c.releases).length ? `<span class="tag">releases ${Object.keys(c.releases).map(esc).join(", ")}</span>` : `<span class="tag">no package change</span>`}</div></div>`).join("")
+      || `<p class="help" style="padding:12px">No cases yet. Add one under <code>evals/cases/&lt;id&gt;/</code>.</p>`;
+    el.querySelectorAll(".item").forEach(i => i.onclick = () => openCase(i.dataset.id));
+    const j = (await api("/api/sandbox/job")).job;
+    if (j && j.status === "running") { if (!sbCase) openCase(j.case); followJob(j.id); }
+  } catch (e) { el.innerHTML = `<p class="err" style="padding:12px">${esc(e.message)}</p>`; }
+}
+async function openCase(id) {
+  sbCase = id;
+  document.querySelectorAll("#sbcases .item").forEach(i => i.classList.toggle("sel", i.dataset.id === id));
+  const el = $("#sbdetail"); el.innerHTML = `<p class="help">Loading…</p>`;
+  try {
+    const [c, results, cases] = [await api("/api/case?id=" + encodeURIComponent(id)), await api("/api/sandbox/results?case=" + encodeURIComponent(id)), await api("/api/cases")];
+    const meta = cases.find(x => x.id === id);
+    const patchBlock = (phase, title) => Object.keys(c.patches[phase]).length
+      ? Object.entries(c.patches[phase]).map(([repo, text]) => `<details><summary>${title}: ${esc(repo)}.patch (${text.split("\n").length} lines)</summary><pre>${esc(text)}</pre></details>`).join("")
+      : `<p class="sub">No ${phase} patches.</p>`;
+    el.innerHTML = `<h2>${esc(c.id)}</h2>
+      <div class="kv"><div>Request</div><div>${esc(c.request)}</div>
+        <div>Releases</div><div>${Object.keys(c.releases).length ? Object.entries(c.releases).map(([p, v]) => `<code>${esc(p)} → ${esc(v)}</code>`).join("<br>") : "none (no package changes)"}</div>
+        <div>Notes</div><div>${esc(c.notes) || `<span class="sub">none</span>`}</div>
+        <div>Answer key</div><div>${meta.key.ready ? `<span class="tag ok">ready</span> used by the Scorer` : `<span class="tag no">not ready</span> ${esc(meta.key.reason)}`}</div></div>
+      <div class="rag-section"><h2>Reference change</h2>${patchBlock("core", "core (the change)")}${patchBlock("fix", "fix (makes it pass)")}</div>
+      <div class="rag-section"><h2>Run the sandbox</h2>
+        <div class="filters"><select id="sbphase"><option value="both">both phases</option><option value="core">core only</option><option value="full">full only</option></select>
+        <label class="sub"><input type="checkbox" id="sbskip"> skip functional tests (host)</label>
+        <button class="act" id="sbgo">Run sandbox</button><span class="sub" id="sbstatus"></span></div>
+        <pre id="sblog" hidden></pre></div>
+      <div class="rag-section"><h2>Results (${results.length})</h2>${results.length ? `<table><tr><th>When</th><th>Phase</th><th>Outcome</th><th class="num">Tests passed</th><th class="num">Compile errors</th><th class="num">Failed tests</th><th class="num">Time</th></tr>
+        ${results.map(r => `<tr class="sbres" data-name="${esc(r.name)}" style="cursor:pointer"><td>${esc(fmtWhen(r.started_at))}</td><td><span class="tag">${esc(r.phase)}</span></td><td>${phaseVerdict(r)}</td>
+          <td class="num">${r.tests_passed}/${r.tests_total}</td><td class="num">${r.compile_errors}</td><td class="num">${r.failed_tests}</td><td class="num">${r.latency_s}s</td></tr>`).join("")}</table>`
+        : `<p class="sub">No sandbox run for this case yet.</p>`}</div>
+      <div id="sbresult"></div>`;
+    $("#sbgo").onclick = () => startSandbox(id);
+    el.querySelectorAll("tr.sbres").forEach(r => r.onclick = () => openResult(r.dataset.name));
+    const j = (await api("/api/sandbox/job")).job;
+    if (j && j.case === id) showJob(j);
+  } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+async function startSandbox(id) {
+  $("#sbgo").disabled = true; $("#sbstatus").textContent = "Starting…";
+  try {
+    const j = await api("/api/sandbox", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({case: id, phase: $("#sbphase").value, skip_host: $("#sbskip").checked})});
+    showJob(j); followJob(j.id);
+  } catch (e) { $("#sbstatus").innerHTML = `<span class="err">${esc(e.message)}</span>`; $("#sbgo").disabled = false; }
+}
+function showJob(j) {
+  if (!$("#sblog")) return;
+  const log = $("#sblog"); log.hidden = false; log.textContent = j.log.join("\n") || "Waiting for output…";
+  log.scrollTop = log.scrollHeight;
+  $("#sbgo").disabled = j.status === "running";
+  $("#sbstatus").textContent = j.status === "running" ? `Running ${j.phase === "both" ? "both phases" : j.phase} since ${fmtWhen(j.started_at)}… (about a minute per phase)`
+    : j.status === "done" ? `Finished: ${j.results.length} result${j.results.length === 1 ? "" : "s"} saved.` : `Stopped with exit code ${j.returncode}; see the log.`;
+}
+function followJob(jobId) {
+  clearInterval(sbPoll);
+  sbPoll = setInterval(async () => {
+    try {
+      const j = (await api("/api/sandbox/job?id=" + jobId)).job;
+      if (sbCase === j.case) showJob(j);
+      if (j.status !== "running") { clearInterval(sbPoll); loadSandbox(); if (sbCase === j.case) { await openCase(j.case); showJob(j); } loaded.scorer = false; }
+    } catch (e) { clearInterval(sbPoll); }
+  }, 2000);
+}
+async function openResult(name) {
+  const el = $("#sbresult"); el.innerHTML = `<p class="help">Loading…</p>`;
+  try {
+    const r = (await api("/api/sandbox/result?name=" + encodeURIComponent(name))).result;
+    const statusTag = s => `<span class="tag ${s === "passed" ? "ok" : s === "skipped" ? "" : "no"}">${esc(s.replace("_", " "))}</span>`;
+    const failedSteps = r.steps.filter(s => s.exit_code !== 0 && s.log_tail);
+    el.innerHTML = `<div class="rag-section"><h2>${esc(r.phase)} phase · ${esc(fmtWhen(r.started_at))} · ${r.phase === "core" ? "the answer key for breakpoints" : (r.passed ? "reference change verified" : "reference change fails")}</h2>
+      ${r.error ? `<p class="err">${esc(r.error)}</p>` : ""}
+      <h2 style="margin-top:10px">${r.phase === "core" ? "What breaks (answer key)" : "Breakpoints"}</h2>
+      ${r.breakpoints.length ? `<ul class="plain">${r.breakpoints.map(b => `<li>${repoTag(b.repo)}${b.kind === "compile" ? `<code>${esc(b.file)}</code> fails to compile (${b.codes.map(esc).join(", ")})` : `test <code>${esc(b.test)}</code> fails (${esc(b.project)})`}</li>`).join("")}</ul>` : `<p class="sub">Nothing breaks.</p>`}
+      <h2 style="margin-top:14px">Test projects</h2><table><tr><th>Repo</th><th>Project</th><th>Where</th><th>Status</th><th class="num">Passed</th></tr>
+      ${r.test_projects.map(t => `<tr><td>${repoTag(t.repo)}</td><td><code>${esc(t.project)}</code></td><td>${esc(t.tier)}</td><td>${statusTag(t.status)}</td><td class="num">${t.passed}/${t.total}</td></tr>`).join("")}</table>
+      ${r.compile_errors.length ? `<h2 style="margin-top:14px">Compile errors</h2><table><tr><th>Where</th><th>Code</th><th>Message</th></tr>${r.compile_errors.map(e => `<tr><td>${e.repo ? repoTag(e.repo) : ""}<code>${esc(e.file)}${e.line ? ":" + e.line : ""}</code></td><td class="nowrap"><code>${esc(e.code)}</code></td><td>${esc(e.message)}</td></tr>`).join("")}</table>` : ""}
+      ${r.failed_tests.length ? `<h2 style="margin-top:14px">Failed tests</h2><table><tr><th>Repo</th><th>Test</th><th>Message</th></tr>${r.failed_tests.map(t => `<tr><td>${repoTag(t.repo)}</td><td><code>${esc(t.method)}</code></td><td><pre style="max-height:120px">${esc(t.message)}</pre></td></tr>`).join("")}</table>` : ""}
+      <h2 style="margin-top:14px">Files changed (${r.changed_files.length})</h2><ul class="plain">${r.changed_files.map(f => `<li><code>${esc(f)}</code></li>`).join("")}</ul>
+      ${r.releases.length ? `<h2 style="margin-top:14px">Releases</h2><ul class="plain">${r.releases.map(x => `<li><code>${esc(x.package)} ${esc(x.version)}</code> from ${repoTag(x.publisher_repo)} pinned in ${x.consumers.map(repoTag).join("")}</li>`).join("")}</ul>` : ""}
+      ${failedSteps.length ? `<h2 style="margin-top:14px">Output of failed steps</h2>${failedSteps.map(s => `<details><summary>[${esc(s.tier)}] ${esc(s.action)} ${esc(s.repo)}/${esc(s.target)} (exit ${s.exit_code})</summary><pre>${esc(s.log_tail)}</pre></details>`).join("")}` : ""}
+      </div>`;
+    el.scrollIntoView({behavior: "smooth", block: "start"});
+  } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- scorer
+let scores = null;
+const pct = v => v === null || v === undefined ? "–" : v.toFixed(2);
+const percent = v => v === null || v === undefined ? "–" : `${Math.round(v * 100)}%`;
+$("#screload").onclick = () => loadScores();
+$("#sclatest").onclick = scoreLatest;
+async function scoreLatest() {
+  const id = $("#sccase").value, btn = $("#sclatest"), status = $("#scstatus");
+  if (!id) return;
+  btn.disabled = true; status.textContent = "Scoring…";
+  await loadScores();                        // fresh from disk: new runs, links and sandbox results
+  $("#sccase").value = id; renderScores();   // each column opens on its newest run
+  btn.disabled = false;
+  if (!scores.keys[id]) { status.innerHTML = `<span class="err">No answer key for ${esc(id)} yet: run the sandbox on it first.</span>`; return; }
+  const rows = scores.rows.filter(r => r.case === id);
+  if (!rows.length) { status.textContent = `No run belongs to ${id} yet: start one in the Runs tab with this case selected, or link one below.`; return; }
+  const newest = a => rows.filter(r => r.approach === a).sort((x, y) => y.run.localeCompare(x.run))[0];
+  const parts = [["A", newest("rag")], ["B", newest("agent")]]
+    .map(([label, r]) => r ? `${label}: run of ${fmtWhen(r.started_at)} (breakpoints ${r.breakpoints ? `${r.breakpoints.found}/${r.breakpoints.real}` : "no plan"})` : `${label}: no run yet`);
+  status.textContent = `Scored at ${new Date().toLocaleTimeString()} · ${parts.join(" · ")}`;
+}
+$("#sccase").onchange = () => renderScores();
+async function loadScores() {
+  $("#scbody").innerHTML = `<p class="help">Scoring…</p>`;
+  try {
+    scores = await api("/api/scores");
+    const keep = $("#sccase").value;
+    $("#sccase").innerHTML = scores.cases.map(c => `<option value="${esc(c.id)}">${esc(c.id)}${scores.keys[c.id] ? "" : " (no answer key)"}</option>`).join("");
+    if (keep && scores.cases.some(c => c.id === keep)) $("#sccase").value = keep;
+    else { const ready = scores.cases.find(c => scores.keys[c.id]); if (ready) $("#sccase").value = ready.id; }
+    renderScores(); renderUnlinked();
+  } catch (e) { $("#scbody").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+function renderScores() {
+  const el = $("#scbody"), id = $("#sccase").value;
+  if (!id) { el.innerHTML = `<p class="help">No cases yet.</p>`; return; }
+  const key = scores.keys[id];
+  if (!key) { el.innerHTML = `<p class="err">${esc(scores.skipped[id] || "No answer key.")}</p><p class="help">Run the sandbox on this case (Sandbox tab) to produce its answer key.</p>`; return; }
+  const rows = scores.rows.filter(r => r.case === id).sort((a, b) => b.run.localeCompare(a.run));
+  const avg = scores.summary.filter(s => s.case === id);
+  el.innerHTML = `
+    <div class="grid2">
+      <div class="panel"><h2>What really breaks (sandbox, core phase)</h2>
+        ${key.breakpoints.length ? `<ul class="plain">${key.breakpoints.map(b => `<li>${repoTag(b.repo)}${b.kind === "compile" ? `<code>${esc(b.file)}</code> fails to compile` : `test <code>${esc(b.test)}</code> fails`}</li>`).join("")}</ul>` : `<p class="sub">Nothing breaks.</p>`}
+        ${key.not_built.length ? `<p class="sub">Could not build after the change, so their tests say nothing: ${key.not_built.map(esc).join(", ")}</p>` : ""}
+        <p class="sub">from <code>${esc(key.core)}</code></p></div>
+      <div class="panel"><h2>Files the reference change touches (full phase)</h2>
+        <ul class="plain">${key.changed_files.map(f => `<li>${repoTag(f.repo)}<code>${esc(f.file)}</code>${f.release ? ` <span class="tag">release</span>` : ""}</li>`).join("")}</ul>
+        <p class="sub">from <code>${esc(key.full)}</code>; "release" files are the version bumps, left out of the code-files score</p></div>
+    </div>
+    ${avg.length ? `<div class="panel" style="margin-top:16px"><h2>Average over runs</h2><table><tr><th>Approach</th><th>Model</th><th class="num">Runs</th><th class="num" title="mean of breakpoint and code-file accuracy">Accuracy</th><th class="num">Breakpoints P / R</th><th class="num">Files P / R</th><th class="num">Code files P / R</th><th class="num">Latency</th><th class="num">Tokens in</th></tr>
+      ${avg.map(s => `<tr><td>${approachTag(s.approach)}</td><td><code>${esc(s.model)}</code></td><td class="num">${s.runs}${s.failed ? ` (${s.failed} failed)` : ""}</td><td class="num"><b>${percent(s.accuracy)}</b></td>
+        <td class="num">${pct(s.breakpoints_precision)} / ${pct(s.breakpoints_recall)}</td><td class="num">${pct(s.files_precision)} / ${pct(s.files_recall)}</td>
+        <td class="num">${pct(s.code_files_precision)} / ${pct(s.code_files_recall)}</td><td class="num">${s.latency_s}s</td><td class="num">${s.input_tokens.toLocaleString()}</td></tr>`).join("")}</table></div>` : ""}
+    <div class="grid2" style="margin-top:16px">
+      ${["rag", "agent"].map(a => scoreColumn(a, rows.filter(r => r.approach === a), key)).join("")}
+    </div>`;
+  el.querySelectorAll("select.scrun").forEach(sel => sel.onchange = () => {
+    const a = sel.dataset.approach; const row = rows.find(r => r.run === sel.value);
+    el.querySelector(`#sc-${a}`).innerHTML = scoreRun(row, key);
+    wireOpen(el);
+  });
+  wireOpen(el);
+}
+function wireOpen(el) {
+  el.querySelectorAll("a.openrun").forEach(x => x.onclick = e => { e.preventDefault(); showTab("rag"); openRun(x.dataset.name); });
+}
+function scoreColumn(approach, rows, key) {
+  const title = approach === "agent" ? "B · agent" : "A · RAG baseline";
+  if (!rows.length) return `<div class="panel"><h2>${title}</h2><p class="sub">No run of ${approach === "agent" ? "B" : "A"} for this case yet. Start one in the Runs tab with this case selected, or link an existing run below.</p></div>`;
+  return `<div class="panel"><div class="colhead"><h2 style="margin:0">${title}</h2>
+      <select class="scrun" data-approach="${approach}">${rows.map(r => `<option value="${esc(r.run)}">${esc(fmtWhen(r.started_at))} · ${esc(r.model)}</option>`).join("")}</select></div>
+    <div id="sc-${approach}">${scoreRun(rows[0], key)}</div></div>`;
+}
+function scoreRun(r, key) {
+  const head = `<p class="sub" style="margin:0 0 8px">Request: “${esc(r.request)}” · ${r.matched_by === "case" ? "linked to this case" : "matched by request text"} · <a href="#" class="openrun" data-name="${esc(r.run)}">open run</a></p>`;
+  if (!r.breakpoints) return head + `<p class="err">${esc(r.summary.join(" "))}</p>`;
+  const b = r.breakpoints, f = r.files, c = r.code_files;
+  const release = new Set(key.changed_files.filter(x => x.release).map(x => `${x.repo}/${x.file}`));
+  const bpRow = (item, mark, cls, note) => `<tr><td><span class="mark ${cls}">${mark}</span></td><td>${repoTag(item.repo)}<code>${esc(item.symbol)}</code><div class="path">${esc(item.file)}</div></td>
+    <td><span class="tag">${esc(item.kind)}</span></td><td>${note}</td></tr>`;
+  return head + `
+    <div class="cards">
+      <div class="card" title="mean of breakpoint accuracy (${percent(b.accuracy)}) and code-file accuracy (${percent(c.accuracy)}); accuracy = correct / (correct + extra + missed)"><b>${percent(r.accuracy)}</b><span>accuracy</span></div>
+      <div class="card"><b>${b.found} / ${b.real}</b><span>real breakpoints found</span></div>
+      <div class="card"><b>${pct(b.precision)} / ${pct(b.recall)}</b><span>breakpoints P / R</span></div>
+      <div class="card"><b>${pct(f.precision)} / ${pct(f.recall)}</b><span>files P / R</span></div>
+      <div class="card"><b>${pct(c.precision)} / ${pct(c.recall)}</b><span>code files P / R</span></div>
+    </div>
+    <h2>Summary</h2><ul class="plain">${r.summary.map(s => `<li>${esc(s)}</li>`).join("")}</ul>
+    <div class="rag-section"><h2>Predicted breakpoints</h2>
+      ${b.hits.length + b.extra.length + b.unverifiable.length ? `<table><tr><th></th><th>Where</th><th>Kind</th><th>Verdict</th></tr>
+        ${b.hits.map(i => bpRow(i, "✓", "hit", `really breaks<div class="path">${i.matches.map(esc).join("<br>")}</div>`)).join("")}
+        ${b.extra.map(i => bpRow(i, "✗", "miss", "did not break")).join("")}
+        ${b.unverifiable.map(i => bpRow(i, "?", "unk", "cannot be checked: its test project did not build")).join("")}</table>` : `<p class="sub">No breakpoints predicted.</p>`}
+      ${b.missed.length ? `<p style="margin:8px 0 0"><b>Missed:</b></p><ul class="plain">${b.missed.map(m => `<li><span class="mark miss">✗</span>${esc(m)}</li>`).join("")}</ul>` : ""}</div>
+    <div class="rag-section"><h2>Files to change</h2>
+      <table><tr><th></th><th>File</th><th>Verdict</th></tr>
+      ${f.hits.map(x => `<tr><td><span class="mark hit">✓</span></td><td><code>${esc(x)}</code>${release.has(x) ? ` <span class="tag">release</span>` : ""}</td><td>needed</td></tr>`).join("")}
+      ${f.extra.map(x => `<tr><td><span class="mark miss">✗</span></td><td><code>${esc(x)}</code></td><td>not touched by the reference change</td></tr>`).join("")}
+      ${f.missed.map(x => `<tr><td><span class="mark miss">–</span></td><td><code>${esc(x)}</code>${release.has(x) ? ` <span class="tag">release</span>` : ""}</td><td>missed</td></tr>`).join("")}</table></div>`;
+}
+function renderUnlinked() {
+  const el = $("#scunlinked");
+  if (!scores.unlinked.length) { el.hidden = true; return; }
+  el.hidden = false;
+  const options = `<option value="">choose a case</option>` + scores.cases.map(c => `<option value="${esc(c.id)}">${esc(c.id)}</option>`).join("");
+  el.innerHTML = `<h2>Runs not linked to a case (${scores.unlinked.length})</h2>
+    <p class="sub" style="margin:0 0 8px">These runs belong to no case, so they are not scored. Link a run to the case it was meant for; the request wording may differ from the case's.</p>
+    <table><tr><th>Run</th><th>Request</th><th>Link to</th></tr>
+    ${scores.unlinked.map(u => `<tr><td>${approachTag(u.approach)}<div class="sub">${esc(fmtWhen(u.started_at))} · <code>${esc(u.model)}</code></div></td><td>${esc(u.request)}</td>
+      <td style="white-space:nowrap"><select class="linkcase" data-run="${esc(u.run)}">${options}</select> <button class="act secondary linkgo" data-run="${esc(u.run)}">Link</button></td></tr>`).join("")}</table>`;
+  el.querySelectorAll("button.linkgo").forEach(b => b.onclick = async () => {
+    const sel = el.querySelector(`select.linkcase[data-run="${CSS.escape(b.dataset.run)}"]`);
+    if (!sel.value) return;
+    b.disabled = true;
+    try {
+      await api("/api/link", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({run: b.dataset.run, case: sel.value})});
+      $("#sccase").value = sel.value; loaded.rag = false; await loadScores();
+    } catch (e) { b.disabled = false; alert(e.message); }
+  });
 }
 
 // ---------------------------------------------------------------- ingest

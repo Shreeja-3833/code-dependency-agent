@@ -47,7 +47,8 @@ def build_prompt(request: str, hits: list[SearchHit]) -> str:
 
 
 def run(request: str, k: int = DEFAULT_K, model: Model | str | None = None,
-        retriever: Callable[[str, int], list[SearchHit]] | None = None, save: bool = True) -> RunRecord:
+        retriever: Callable[[str, int], list[SearchHit]] | None = None, save: bool = True,
+        case_id: str | None = None) -> RunRecord:
     settings = get_settings()
     model = model or f"openai:{settings.model}"
     retriever = retriever or (lambda q, n: search(q, k=n, settings=settings))
@@ -66,7 +67,7 @@ def run(request: str, k: int = DEFAULT_K, model: Model | str | None = None,
         requests=0, tool_calls=0,
         retrieved=[{"id": h.chunk_id, "repo": h.repo, "file": h.file, "lines": [h.start_line, h.end_line],
                     "kind": h.kind, "score": h.score} for h in hits],
-        plan=None)
+        plan=None, case_id=case_id)
     try:
         result = agent.run_sync(build_prompt(request, hits))
         record.plan = result.output.model_dump()
@@ -115,8 +116,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("request", help="the change request, in plain language")
     parser.add_argument("--k", type=int, default=DEFAULT_K, help="number of chunks to retrieve")
+    parser.add_argument("--case", help="the eval case this run is scored against (evals/cases/<id>)")
     args = parser.parse_args()
-    print_record(run(args.request, k=args.k))
+    print_record(run(args.request, k=args.k, case_id=args.case))
 
 
 if __name__ == "__main__":

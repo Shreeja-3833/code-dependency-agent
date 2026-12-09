@@ -4,24 +4,28 @@ Usage:  .venv/bin/python -m cda.ui            then open http://127.0.0.1:8765
 Serves on localhost only. Reads data/index/codegraph.json, data/index/chroma and data/runs. The Search
 tab and the "Run ingest" button call OpenAI (embeddings); "Run" on the Runs tab runs Approach A (one
 embedding plus one chat call) or Approach B (the agent: several chat calls and tool calls). Everything else
-is local.
+is local. The Sandbox tab starts `python -m cda.sandbox run` for a case in the background (Docker, no OpenAI);
+the Scorer tab reads saved runs and sandbox results and can link a run to a case.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 import threading
+import uuid
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from cda import agent, rag_baseline, runs
+from cda import agent, rag_baseline, runs, sandbox, score
 from cda.config import ROOT, get_settings
 from cda.graph import CodeGraph
 from cda.ingest import CODEGRAPH_JSON
@@ -29,7 +33,11 @@ from cda.vector_index import _collection, embedding_text, search
 
 HOST, PORT = "127.0.0.1", 8765
 INDEX_HTML = Path(__file__).with_name("index.html")
-RUN_NAME = re.compile(r"^[A-Za-z0-9._-]+\.json$")  # a bare file name in data/runs, nothing that walks out of it
+RUN_NAME = runs.RUN_FILE  # a bare file name in data/runs, nothing that walks out of it
+RESULT_NAME = re.compile(r"^\d{8}T\d{6}-[a-z0-9-]+-(core|full)\.json$")
+SANDBOX_PHASES = ("both", "core", "full")
+MAX_PATCH_CHARS = 400_000
+MAX_JOB_LOG_LINES = 3000
 MAX_REQUEST_CHARS = 4000
 MAX_K = 30
 MAX_TOOL_CALLS = 40
@@ -206,6 +214,7 @@ def api_runs(_: dict) -> list:
             continue
         plan = r.get("plan") or {}
         out.append({"name": path.name, "approach": r["approach"], "started_at": r.get("started_at"),
+                    "case_id": r.get("case_id"),
                     "request": r.get("request"), "model": r.get("model"), "k": r.get("k"),
                     "tool_calls": r.get("tool_calls", 0), "latency_s": r.get("latency_s"),
                     "error": bool(r.get("error")), "files": len(plan.get("files_to_change", [])),
@@ -260,8 +269,173 @@ def api_start(body: dict, runners: dict[str, Callable[..., runs.RunRecord]] | No
         raise ValueError(f"{option} must be a whole number") from None
     if not 1 <= value <= top:
         raise ValueError(f"{option} must be between 1 and {top}")
-    record = runners[approach](request, **{option: value})
+    case_id = body.get("case") or None
+    if case_id is not None:
+        score.case_dir(case_id)
+    record = runners[approach](request, **{option: value}, case_id=case_id)
     return _with_chunk_symbols(asdict(record), Path(record.saved_to).name if record.saved_to else None)
+
+
+# ------------------------------------------------------------------ eval cases and the sandbox
+
+def _result_summary(path: Path) -> dict:
+    r = json.loads(path.read_text())
+    return {"name": path.name, "case": r["case"], "phase": r["phase"], "passed": r["passed"], "error": r["error"],
+            "started_at": r["started_at"], "latency_s": r["latency_s"], "compile_errors": len(r["compile_errors"]),
+            "failed_tests": len(r["failed_tests"]), "breakpoints": len(r["breakpoints"]),
+            "tests_passed": sum(p["passed"] for p in r["test_projects"]),
+            "tests_total": sum(p["total"] for p in r["test_projects"])}
+
+
+def api_cases(_: dict) -> list:
+    """Every case with its newest core and full result and whether it has a usable answer key."""
+    out = []
+    for case in score.list_cases():
+        latest = {}
+        for phase in ("core", "full"):
+            path = score.latest_result(case["id"], phase, sandbox.RESULTS_DIR)
+            latest[phase] = _result_summary(path) if path else None
+        try:
+            score.load_key(score.case_dir(case["id"]))
+            key = {"ready": True, "reason": None}
+        except ValueError as e:
+            key = {"ready": False, "reason": str(e)}
+        out.append({**case, "latest": latest, "key": key})
+    return out
+
+
+def api_case(q: dict) -> dict:
+    """One case with the text of its patches."""
+    path = score.case_dir(q.get("id", ""))
+    meta = next(c for c in score.list_cases() if c["id"] == path.name)
+    patches = {}
+    for phase in ("core", "fix"):
+        patches[phase] = {}
+        for patch in sorted((path / phase).glob("*.patch")):
+            text = patch.read_text(encoding="utf-8", errors="replace")
+            patches[phase][patch.stem] = text if len(text) <= MAX_PATCH_CHARS else text[:MAX_PATCH_CHARS] + "\n... (cut)"
+    return {**meta, "patches": patches}
+
+
+def api_sandbox_results(q: dict) -> list:
+    """Saved sandbox results, newest first, optionally for one case."""
+    if not sandbox.RESULTS_DIR.exists():
+        return []
+    case = q.get("case") or None
+    out = []
+    for path in sorted(sandbox.RESULTS_DIR.glob("*.json"), reverse=True):
+        if not RESULT_NAME.match(path.name):
+            continue
+        try:
+            summary = _result_summary(path)
+        except (OSError, json.JSONDecodeError, KeyError):
+            continue
+        if case is None or summary["case"] == case:
+            out.append(summary)
+    return out
+
+
+def api_sandbox_result(q: dict) -> dict:
+    name = q.get("name", "")
+    path = sandbox.RESULTS_DIR / name
+    if not RESULT_NAME.match(name) or not path.is_file():
+        raise ValueError(f"no such sandbox result: {name!r}")
+    return {"name": name, "result": json.loads(path.read_text())}
+
+
+@dataclass
+class Job:
+    """One background `python -m cda.sandbox run`; the page polls it."""
+    id: str
+    case: str
+    phase: str
+    skip_host: bool
+    started_at: str
+    status: str = "running"          # running, done, failed
+    returncode: int | None = None
+    log: list[str] = field(default_factory=list)
+    results: list[str] = field(default_factory=list)
+
+    def view(self) -> dict:
+        return {"id": self.id, "case": self.case, "phase": self.phase, "skip_host": self.skip_host,
+                "started_at": self.started_at, "status": self.status, "returncode": self.returncode,
+                "log": self.log[-MAX_JOB_LOG_LINES:], "results": self.results}
+
+
+class Jobs:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.jobs: dict[str, Job] = {}
+
+    def running(self) -> Job | None:
+        return next((j for j in self.jobs.values() if j.status == "running"), None)
+
+
+JOBS = Jobs()
+
+
+def sandbox_command(case_path: Path, phase: str, skip_host: bool) -> list[str]:
+    return ([sys.executable, "-u", "-m", "cda.sandbox", "run", str(case_path), "--phase", phase]
+            + (["--skip-host"] if skip_host else []))
+
+
+def _follow(job: Job, proc, before: set[str]) -> None:
+    for line in proc.stdout:
+        job.log.append(line.rstrip("\n"))
+        if len(job.log) > 2 * MAX_JOB_LOG_LINES:
+            del job.log[:MAX_JOB_LOG_LINES]
+    job.returncode = proc.wait()
+    after = {p.name for p in sandbox.RESULTS_DIR.glob(f"*-{job.case}-*.json")} if sandbox.RESULTS_DIR.exists() else set()
+    job.results = sorted(after - before)
+    job.status = "done" if job.returncode == 0 else "failed"
+
+
+def api_sandbox_start(body: dict, popen: Callable = subprocess.Popen) -> dict:
+    """Starts the sandbox on a case in the background (one run at a time) and returns the job to poll."""
+    path = score.case_dir(body.get("case", ""))
+    phase = body.get("phase", "both")
+    if phase not in SANDBOX_PHASES:
+        raise ValueError(f"phase must be one of {', '.join(SANDBOX_PHASES)}")
+    skip_host = bool(body.get("skip_host", False))
+    with JOBS.lock:
+        if (busy := JOBS.running()) is not None:
+            raise ValueError(f"a sandbox run is already in progress ({busy.case}); wait for it to finish")
+        job = Job(id=uuid.uuid4().hex[:12], case=path.name, phase=phase, skip_host=skip_host,
+                  started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        JOBS.jobs[job.id] = job
+    before = {p.name for p in sandbox.RESULTS_DIR.glob(f"*-{job.case}-*.json")} if sandbox.RESULTS_DIR.exists() else set()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPENAI_")}   # the sandbox never needs the key
+    try:
+        proc = popen(sandbox_command(path, phase, skip_host), cwd=ROOT, stdout=subprocess.PIPE,
+                     stderr=subprocess.STDOUT, text=True, env=env)
+    except Exception as e:  # noqa: BLE001 - reported on the job
+        job.status, job.log = "failed", [f"could not start the sandbox: {type(e).__name__}: {e}"]
+        return job.view()
+    threading.Thread(target=_follow, args=(job, proc, before), daemon=True).start()
+    return job.view()
+
+
+def api_sandbox_job(q: dict) -> dict:
+    """A job by id, or (no id) the running job or the newest one."""
+    if job_id := q.get("id"):
+        if job_id not in JOBS.jobs:
+            raise ValueError(f"no such job: {job_id!r}")
+        return {"job": JOBS.jobs[job_id].view()}
+    job = JOBS.running() or max(JOBS.jobs.values(), key=lambda j: j.started_at, default=None)
+    return {"job": job.view() if job else None}
+
+
+# ------------------------------------------------------------------ scoring
+
+def api_scores(q: dict) -> dict:
+    report = score.score_all(only=q.get("case") or None)
+    return {**report.__dict__, "cases": score.list_cases()}
+
+
+def api_link(body: dict) -> dict:
+    case_id = body.get("case") or None
+    record = score.link(str(body.get("run", "")), case_id)
+    return {"run": body.get("run"), "case_id": record["case_id"]}
 
 
 def api_ingest(q: dict) -> dict:
@@ -273,7 +447,12 @@ def api_ingest(q: dict) -> dict:
 
 ROUTES = {"/api/summary": api_summary, "/api/chunks": api_chunks, "/api/chunk": api_chunk,
           "/api/projection": api_projection, "/api/search": api_search, "/api/find": api_find,
-          "/api/impact": api_impact, "/api/runs": api_runs, "/api/run": api_run}
+          "/api/impact": api_impact, "/api/runs": api_runs, "/api/run": api_run, "/api/cases": api_cases,
+          "/api/case": api_case, "/api/sandbox/results": api_sandbox_results, "/api/sandbox/result": api_sandbox_result,
+          "/api/sandbox/job": api_sandbox_job, "/api/scores": api_scores}
+# POST endpoints that take a JSON body. A JSON content type forces a CORS preflight, which this server never
+# answers, so another website open in the browser cannot start a paid OpenAI run or a sandbox run through them.
+JSON_POSTS = {"/api/run": "api_start", "/api/sandbox": "api_sandbox_start", "/api/link": "api_link"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -306,9 +485,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/api/ingest":
             self._json(api_ingest, {k: v[0] for k, v in parse_qs(url.query).items()})
-        elif url.path == "/api/run":
-            # A JSON content type forces a CORS preflight, which this server never answers, so another
-            # website open in the browser cannot start a paid OpenAI run through this endpoint.
+        elif url.path in JSON_POSTS:
             if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                 self._send(415, b'{"error": "send application/json"}', "application/json")
                 return
@@ -318,7 +495,8 @@ class Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self._send(400, b'{"error": "body is not JSON"}', "application/json")
                 return
-            self._json(api_start, body if isinstance(body, dict) else {})
+            # looked up at call time so tests can replace the handler
+            self._json(globals()[JSON_POSTS[url.path]], body if isinstance(body, dict) else {})
         else:
             self._send(404, b"not found", "text/plain")
 

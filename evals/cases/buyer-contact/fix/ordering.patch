@@ -1,0 +1,752 @@
+diff --git a/src/Ordering.API/Apis/OrdersApi.cs b/src/Ordering.API/Apis/OrdersApi.cs
+index b164b95..18dd579 100644
+--- a/src/Ordering.API/Apis/OrdersApi.cs
++++ b/src/Ordering.API/Apis/OrdersApi.cs
+@@ -131,7 +131,7 @@ public static class OrdersApi
+         {
+             var createOrderCommand = new CreateOrderCommand(request.Items, request.UserId, request.UserName, request.City, request.Street,
+                 request.State, request.Country, request.ZipCode,
+-                request.PaymentToken);
++                request.PaymentToken, request.BuyerPhoneNumber, request.BuyerEmail);
+ 
+             var requestCreateOrder = new IdentifiedCommand<CreateOrderCommand, bool>(createOrderCommand, requestId);
+ 
+@@ -168,4 +168,6 @@ public record CreateOrderRequest(
+     string ZipCode,
+     string PaymentToken,
+     string Buyer,
+-    List<BasketItem> Items);
++    List<BasketItem> Items,
++    string BuyerPhoneNumber,
++    string BuyerEmail);
+diff --git a/src/Ordering.API/Application/Commands/CreateOrderCommand.cs b/src/Ordering.API/Application/Commands/CreateOrderCommand.cs
+index 3c95e96..5c370a7 100644
+--- a/src/Ordering.API/Application/Commands/CreateOrderCommand.cs
++++ b/src/Ordering.API/Application/Commands/CreateOrderCommand.cs
+@@ -43,6 +43,12 @@ public class CreateOrderCommand
+     [DataMember]
+     public string PaymentToken { get; private set; }
+ 
++    [DataMember]
++    public string BuyerPhoneNumber { get; private set; }
++
++    [DataMember]
++    public string BuyerEmail { get; private set; }
++
+     [DataMember]
+     public IEnumerable<OrderItemDTO> OrderItems => _orderItems;
+ 
+@@ -52,7 +58,7 @@ public class CreateOrderCommand
+     }
+ 
+     public CreateOrderCommand(List<BasketItem> basketItems, string userId, string userName, string city, string street, string state, string country, string zipcode,
+-        string paymentToken)
++        string paymentToken, string buyerPhoneNumber, string buyerEmail)
+     {
+         _orderItems = basketItems.ToOrderItemsDTO().ToList();
+         UserId = userId;
+@@ -63,6 +69,8 @@ public class CreateOrderCommand
+         Country = country;
+         ZipCode = zipcode;
+         PaymentToken = paymentToken;
++        BuyerPhoneNumber = buyerPhoneNumber;
++        BuyerEmail = buyerEmail;
+     }
+ }
+ 
+diff --git a/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs b/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs
+index d3659eb..4e50c76 100644
+--- a/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs
++++ b/src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs
+@@ -37,7 +37,7 @@ public class CreateOrderCommandHandler
+         // methods and constructor so validations, invariants and business logic 
+         // make sure that consistency is preserved across the whole aggregate
+         var address = new Address(message.Street, message.City, message.State, message.Country, message.ZipCode);
+-        var order = new Order(message.UserId, message.UserName, address, message.PaymentToken);
++        var order = new Order(message.UserId, message.UserName, address, message.PaymentToken, message.BuyerPhoneNumber, message.BuyerEmail);
+ 
+         foreach (var item in message.OrderItems)
+         {
+diff --git a/src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs b/src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs
+index db965af..dd85885 100644
+--- a/src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs
++++ b/src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs
+@@ -24,7 +24,11 @@ public class ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler
+ 
+         if (!buyerExisted)
+         {
+-            buyer = new Buyer(domainEvent.UserId, domainEvent.UserName);
++            buyer = new Buyer(domainEvent.UserId, domainEvent.UserName, domainEvent.BuyerPhoneNumber, domainEvent.BuyerEmail);
++        }
++        else
++        {
++            buyer.UpdateContactDetails(domainEvent.BuyerPhoneNumber, domainEvent.BuyerEmail);
+         }
+ 
+         // REVIEW: The event this creates needs to be sent after SaveChanges has propagated the buyer Id. It currently only
+diff --git a/src/Ordering.Domain/AggregatesModel/BuyerAggregate/Buyer.cs b/src/Ordering.Domain/AggregatesModel/BuyerAggregate/Buyer.cs
+index 2d1d017..2be1578 100644
+--- a/src/Ordering.Domain/AggregatesModel/BuyerAggregate/Buyer.cs
++++ b/src/Ordering.Domain/AggregatesModel/BuyerAggregate/Buyer.cs
+@@ -10,6 +10,10 @@ public class Buyer
+ 
+     public string Name { get; private set; }
+ 
++    public string PhoneNumber { get; private set; }
++
++    public string Email { get; private set; }
++
+     private List<PaymentMethod> _paymentMethods;
+ 
+     public IEnumerable<PaymentMethod> PaymentMethods => _paymentMethods.AsReadOnly();
+@@ -20,10 +24,17 @@ public class Buyer
+         _paymentMethods = new List<PaymentMethod>();
+     }
+ 
+-    public Buyer(string identity, string name) : this()
++    public Buyer(string identity, string name, string phoneNumber, string email) : this()
+     {
+         IdentityGuid = !string.IsNullOrWhiteSpace(identity) ? identity : throw new ArgumentNullException(nameof(identity));
+         Name = !string.IsNullOrWhiteSpace(name) ? name : throw new ArgumentNullException(nameof(name));
++        UpdateContactDetails(phoneNumber, email);
++    }
++
++    public void UpdateContactDetails(string phoneNumber, string email)
++    {
++        PhoneNumber = !string.IsNullOrWhiteSpace(phoneNumber) ? phoneNumber : throw new ArgumentNullException(nameof(phoneNumber));
++        Email = !string.IsNullOrWhiteSpace(email) ? email : throw new ArgumentNullException(nameof(email));
+     }
+ 
+     public PaymentMethod VerifyOrAddPaymentMethod(string alias, string paymentToken, int orderId)
+diff --git a/src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs b/src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs
+index 3948d90..c896058 100644
+--- a/src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs
++++ b/src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs
+@@ -49,7 +49,7 @@ public class Order
+         _isDraft = false;
+     }
+ 
+-    public Order(string userId, string userName, Address address, string paymentToken, int? buyerId = null, int? paymentMethodId = null) : this()
++    public Order(string userId, string userName, Address address, string paymentToken, string buyerPhoneNumber, string buyerEmail, int? buyerId = null, int? paymentMethodId = null) : this()
+     {
+         BuyerId = buyerId;
+         PaymentId = paymentMethodId;
+@@ -59,7 +59,7 @@ public class Order
+ 
+         // Add the OrderStarterDomainEvent to the domain events collection 
+         // to be raised/dispatched when committing changes into the Database [ After DbContext.SaveChanges() ]
+-        AddOrderStartedDomainEvent(userId, userName, paymentToken);
++        AddOrderStartedDomainEvent(userId, userName, paymentToken, buyerPhoneNumber, buyerEmail);
+     }
+ 
+     // DDD Patterns comment
+@@ -165,9 +165,9 @@ public class Order
+         }
+     }
+ 
+-    private void AddOrderStartedDomainEvent(string userId, string userName, string paymentToken)
++    private void AddOrderStartedDomainEvent(string userId, string userName, string paymentToken, string buyerPhoneNumber, string buyerEmail)
+     {
+-        var orderStartedDomainEvent = new OrderStartedDomainEvent(this, userId, userName, paymentToken);
++        var orderStartedDomainEvent = new OrderStartedDomainEvent(this, userId, userName, paymentToken, buyerPhoneNumber, buyerEmail);
+ 
+         this.AddDomainEvent(orderStartedDomainEvent);
+     }
+diff --git a/src/Ordering.Infrastructure/EntityConfigurations/BuyerEntityTypeConfiguration.cs b/src/Ordering.Infrastructure/EntityConfigurations/BuyerEntityTypeConfiguration.cs
+index 9de21b5..6698530 100644
+--- a/src/Ordering.Infrastructure/EntityConfigurations/BuyerEntityTypeConfiguration.cs
++++ b/src/Ordering.Infrastructure/EntityConfigurations/BuyerEntityTypeConfiguration.cs
+@@ -15,6 +15,12 @@ class BuyerEntityTypeConfiguration
+         buyerConfiguration.Property(b => b.IdentityGuid)
+             .HasMaxLength(200);
+ 
++        buyerConfiguration.Property(b => b.PhoneNumber)
++            .HasMaxLength(10);
++
++        buyerConfiguration.Property(b => b.Email)
++            .HasMaxLength(254);
++
+         buyerConfiguration.HasIndex("IdentityGuid")
+             .IsUnique(true);
+ 
+diff --git a/src/Ordering.Infrastructure/Migrations/20261208132528_AddBuyerContactDetails.Designer.cs b/src/Ordering.Infrastructure/Migrations/20261208132528_AddBuyerContactDetails.Designer.cs
+new file mode 100644
+index 0000000..dfbd9f5
+--- /dev/null
++++ b/src/Ordering.Infrastructure/Migrations/20261208132528_AddBuyerContactDetails.Designer.cs
+@@ -0,0 +1,298 @@
++// <auto-generated />
++using System;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++using eShop.Ordering.Infrastructure;
++
++#nullable disable
++
++namespace Ordering.Infrastructure.Migrations;
++
++[DbContext(typeof(OrderingContext))]
++[Migration("20261208132528_AddBuyerContactDetails")]
++partial class AddBuyerContactDetails
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("ordering")
++            .HasAnnotation("ProductVersion", "11.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++
++        modelBuilder.HasSequence("buyerseq")
++            .IncrementsBy(10);
++
++        modelBuilder.HasSequence("orderitemseq")
++            .IncrementsBy(10);
++
++        modelBuilder.HasSequence("orderseq")
++            .IncrementsBy(10);
++
++        modelBuilder.HasSequence("paymentseq")
++            .IncrementsBy(10);
++
++        modelBuilder.Entity("eShop.IntegrationEventLogEF.IntegrationEventLogEntry", b =>
++            {
++                b.Property<Guid>("EventId")
++                    .ValueGeneratedOnAdd()
++                    .HasColumnType("uuid");
++
++                b.Property<string>("Content")
++                    .IsRequired()
++                    .HasColumnType("text");
++
++                b.Property<DateTime>("CreationTime")
++                    .HasColumnType("timestamp with time zone");
++
++                b.Property<string>("EventTypeName")
++                    .IsRequired()
++                    .HasColumnType("text");
++
++                b.Property<int>("State")
++                    .HasColumnType("integer");
++
++                b.Property<int>("TimesSent")
++                    .HasColumnType("integer");
++
++                b.Property<Guid>("TransactionId")
++                    .HasColumnType("uuid");
++
++                b.HasKey("EventId");
++
++                b.ToTable("IntegrationEventLog", "ordering");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.Buyer", b =>
++            {
++                var id = b.Property<int>("Id")
++                    .ValueGeneratedOnAdd()
++                    .HasColumnType("integer");
++
++                NpgsqlPropertyBuilderExtensions.UseHiLo(id, "buyerseq");
++
++                b.Property<string>("Email")
++                    .HasMaxLength(254)
++                    .HasColumnType("character varying(254)");
++
++                b.Property<string>("IdentityGuid")
++                    .IsRequired()
++                    .HasMaxLength(200)
++                    .HasColumnType("character varying(200)");
++
++                b.Property<string>("Name")
++                    .HasColumnType("text");
++
++                b.Property<string>("PhoneNumber")
++                    .HasMaxLength(10)
++                    .HasColumnType("character varying(10)");
++
++                b.HasKey("Id");
++
++                b.HasIndex("IdentityGuid")
++                    .IsUnique();
++
++                b.ToTable("buyers", "ordering");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.PaymentMethod", b =>
++            {
++                var id = b.Property<int>("Id")
++                    .ValueGeneratedOnAdd()
++                    .HasColumnType("integer");
++
++                NpgsqlPropertyBuilderExtensions.UseHiLo(id, "paymentseq");
++
++                b.Property<int>("BuyerId")
++                    .HasColumnType("integer");
++
++                b.Property<string>("_alias")
++                    .IsRequired()
++                    .HasMaxLength(200)
++                    .HasColumnType("character varying(200)")
++                    .HasColumnName("Alias");
++
++                b.Property<string>("_paymentToken")
++                    .IsRequired()
++                    .HasMaxLength(200)
++                    .HasColumnType("character varying(200)")
++                    .HasColumnName("PaymentToken");
++
++                b.HasKey("Id");
++
++                b.HasIndex("BuyerId");
++
++                b.ToTable("paymentmethods", "ordering");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order", b =>
++            {
++                var id = b.Property<int>("Id")
++                    .ValueGeneratedOnAdd()
++                    .HasColumnType("integer");
++
++                NpgsqlPropertyBuilderExtensions.UseHiLo(id, "orderseq");
++
++                b.Property<int?>("BuyerId")
++                    .HasColumnType("integer");
++
++                b.Property<string>("Description")
++                    .HasColumnType("text");
++
++                b.Property<DateTime>("OrderDate")
++                    .HasColumnType("timestamp with time zone");
++
++                b.Property<string>("OrderStatus")
++                    .IsRequired()
++                    .HasMaxLength(30)
++                    .HasColumnType("character varying(30)");
++
++                b.Property<int?>("PaymentId")
++                    .HasColumnType("integer")
++                    .HasColumnName("PaymentMethodId");
++
++                b.HasKey("Id");
++
++                b.HasIndex("BuyerId");
++
++                b.HasIndex("PaymentId");
++
++                b.ToTable("orders", "ordering");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.OrderAggregate.OrderItem", b =>
++            {
++                var id = b.Property<int>("Id")
++                    .ValueGeneratedOnAdd()
++                    .HasColumnType("integer");
++
++                NpgsqlPropertyBuilderExtensions.UseHiLo(id, "orderitemseq");
++
++                b.Property<decimal>("Discount")
++                    .HasColumnType("numeric");
++
++                b.Property<int>("OrderId")
++                    .HasColumnType("integer");
++
++                b.Property<string>("PictureUrl")
++                    .HasColumnType("text");
++
++                b.Property<int>("ProductId")
++                    .HasColumnType("integer");
++
++                b.Property<string>("ProductName")
++                    .IsRequired()
++                    .HasColumnType("text");
++
++                b.Property<decimal>("UnitPrice")
++                    .HasColumnType("numeric");
++
++                b.Property<int>("Units")
++                    .HasColumnType("integer");
++
++                b.HasKey("Id");
++
++                b.HasIndex("OrderId");
++
++                b.ToTable("orderItems", "ordering");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Infrastructure.Idempotency.ClientRequest", b =>
++            {
++                b.Property<Guid>("Id")
++                    .ValueGeneratedOnAdd()
++                    .HasColumnType("uuid");
++
++                b.Property<string>("Name")
++                    .IsRequired()
++                    .HasColumnType("text");
++
++                b.Property<DateTime>("Time")
++                    .HasColumnType("timestamp with time zone");
++
++                b.HasKey("Id");
++
++                b.ToTable("requests", "ordering");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.PaymentMethod", b =>
++            {
++                b.HasOne("eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.Buyer", null)
++                    .WithMany("PaymentMethods")
++                    .HasForeignKey("BuyerId")
++                    .OnDelete(DeleteBehavior.Cascade)
++                    .IsRequired();
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order", b =>
++            {
++                b.HasOne("eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.Buyer", "Buyer")
++                    .WithMany()
++                    .HasForeignKey("BuyerId");
++
++                b.HasOne("eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.PaymentMethod", null)
++                    .WithMany()
++                    .HasForeignKey("PaymentId")
++                    .OnDelete(DeleteBehavior.Restrict);
++
++                b.OwnsOne("eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Address", "Address", b1 =>
++                    {
++                        b1.Property<int>("OrderId")
++                            .HasColumnType("integer");
++
++                        b1.Property<string>("City")
++                            .HasColumnType("text");
++
++                        b1.Property<string>("Country")
++                            .HasColumnType("text");
++
++                        b1.Property<string>("State")
++                            .HasColumnType("text");
++
++                        b1.Property<string>("Street")
++                            .HasColumnType("text");
++
++                        b1.Property<string>("ZipCode")
++                            .HasColumnType("text");
++
++                        b1.HasKey("OrderId");
++
++                        b1.ToTable("orders", "ordering");
++
++                        b1.WithOwner()
++                            .HasForeignKey("OrderId");
++                    });
++
++                b.Navigation("Address")
++                    .IsRequired();
++
++                b.Navigation("Buyer");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.OrderAggregate.OrderItem", b =>
++            {
++                b.HasOne("eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order", null)
++                    .WithMany("OrderItems")
++                    .HasForeignKey("OrderId")
++                    .OnDelete(DeleteBehavior.Cascade)
++                    .IsRequired();
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.Buyer", b =>
++            {
++                b.Navigation("PaymentMethods");
++            });
++
++        modelBuilder.Entity("eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order", b =>
++            {
++                b.Navigation("OrderItems");
++            });
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/Ordering.Infrastructure/Migrations/20261208132528_AddBuyerContactDetails.cs b/src/Ordering.Infrastructure/Migrations/20261208132528_AddBuyerContactDetails.cs
+new file mode 100644
+index 0000000..79a7a2b
+--- /dev/null
++++ b/src/Ordering.Infrastructure/Migrations/20261208132528_AddBuyerContactDetails.cs
+@@ -0,0 +1,43 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace Ordering.Infrastructure.Migrations;
++
++/// <inheritdoc />
++public partial class AddBuyerContactDetails : Migration
++{
++    /// <inheritdoc />
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.AddColumn<string>(
++            name: "Email",
++            schema: "ordering",
++            table: "buyers",
++            type: "character varying(254)",
++            maxLength: 254,
++            nullable: true);
++
++        migrationBuilder.AddColumn<string>(
++            name: "PhoneNumber",
++            schema: "ordering",
++            table: "buyers",
++            type: "character varying(10)",
++            maxLength: 10,
++            nullable: true);
++    }
++
++    /// <inheritdoc />
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.DropColumn(
++            name: "Email",
++            schema: "ordering",
++            table: "buyers");
++
++        migrationBuilder.DropColumn(
++            name: "PhoneNumber",
++            schema: "ordering",
++            table: "buyers");
++    }
++}
+diff --git a/src/Ordering.Infrastructure/Migrations/OrderingContextModelSnapshot.cs b/src/Ordering.Infrastructure/Migrations/OrderingContextModelSnapshot.cs
+index a50c046..1e15e9f 100644
+--- a/src/Ordering.Infrastructure/Migrations/OrderingContextModelSnapshot.cs
++++ b/src/Ordering.Infrastructure/Migrations/OrderingContextModelSnapshot.cs
+@@ -16,14 +16,14 @@ partial class OrderingContextModelSnapshot : ModelSnapshot
+     // If you encounter a merge conflict in the line below, it means you need to
+     // discard one of the migration branches and recreate its migrations on top of
+     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
+-    public override string LastMigrationId => "20261118154013_RemoveSensitivePaymentMethodData";
++    public override string LastMigrationId => "20261208132528_AddBuyerContactDetails";
+ 
+     protected override void BuildModel(ModelBuilder modelBuilder)
+     {
+ #pragma warning disable 612, 618
+         modelBuilder
+             .HasDefaultSchema("ordering")
+-            .HasAnnotation("ProductVersion", "11.0.0-rc.3.26522.148")
++            .HasAnnotation("ProductVersion", "11.0.0")
+             .HasAnnotation("Relational:MaxIdentifierLength", 63);
+ 
+         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+@@ -79,6 +79,10 @@ partial class OrderingContextModelSnapshot : ModelSnapshot
+ 
+                 NpgsqlPropertyBuilderExtensions.UseHiLo(id, "buyerseq");
+ 
++                b.Property<string>("Email")
++                    .HasMaxLength(254)
++                    .HasColumnType("character varying(254)");
++
+                 b.Property<string>("IdentityGuid")
+                     .IsRequired()
+                     .HasMaxLength(200)
+@@ -87,6 +91,10 @@ partial class OrderingContextModelSnapshot : ModelSnapshot
+                 b.Property<string>("Name")
+                     .HasColumnType("text");
+ 
++                b.Property<string>("PhoneNumber")
++                    .HasMaxLength(10)
++                    .HasColumnType("character varying(10)");
++
+                 b.HasKey("Id");
+ 
+                 b.HasIndex("IdentityGuid")
+diff --git a/tests/Ordering.FunctionalTests/OrderingApiTests.cs b/tests/Ordering.FunctionalTests/OrderingApiTests.cs
+index fbe2064..81edd3c 100644
+--- a/tests/Ordering.FunctionalTests/OrderingApiTests.cs
++++ b/tests/Ordering.FunctionalTests/OrderingApiTests.cs
+@@ -134,7 +134,7 @@ public sealed class OrderingApiTests : IClassFixture<OrderingApiFixture>
+             Quantity = 1,
+             PictureUrl = null
+         };
+-        var OrderRequest = new CreateOrderRequest("1", "TestUser", null, null, null, null, null, "pm_test_123", null, new List<BasketItem> { item });
++        var OrderRequest = new CreateOrderRequest("1", "TestUser", null, null, null, null, null, "pm_test_123", null, new List<BasketItem> { item }, "5551234567", "buyer@example.com");
+         var content = new StringContent(JsonSerializer.Serialize(OrderRequest), UTF8Encoding.UTF8, "application/json")
+         {
+             Headers = { { "x-requestid", Guid.NewGuid().ToString() } }
+diff --git a/tests/Ordering.UnitTests/Application/IdentifiedCommandHandlerTest.cs b/tests/Ordering.UnitTests/Application/IdentifiedCommandHandlerTest.cs
+index fe3f020..0b87f05 100644
+--- a/tests/Ordering.UnitTests/Application/IdentifiedCommandHandlerTest.cs
++++ b/tests/Ordering.UnitTests/Application/IdentifiedCommandHandlerTest.cs
+@@ -68,6 +68,8 @@ public class IdentifiedCommandHandlerTest
+             state: args != null && args.ContainsKey("state") ? (string)args["state"] : null,
+             country: args != null && args.ContainsKey("country") ? (string)args["country"] : null,
+             zipcode: args != null && args.ContainsKey("zipcode") ? (string)args["zipcode"] : null,
+-            paymentToken: args != null && args.ContainsKey("paymentToken") ? (string)args["paymentToken"] : "pm_test_123");
++            paymentToken: args != null && args.ContainsKey("paymentToken") ? (string)args["paymentToken"] : "pm_test_123",
++            buyerPhoneNumber: "5551234567",
++            buyerEmail: "buyer@example.com");
+     }
+ }
+diff --git a/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs b/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs
+index ba80f42..28ddb6c 100644
+--- a/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs
++++ b/tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs
+@@ -49,17 +49,17 @@ public class NewOrderRequestHandlerTest
+     public void Handle_throws_exception_when_no_buyerId()
+     {
+         //Assert
+-        Assert.ThrowsExactly<ArgumentNullException>(() => new Buyer(string.Empty, string.Empty));
++        Assert.ThrowsExactly<ArgumentNullException>(() => new Buyer(string.Empty, string.Empty, "5551234567", "buyer@example.com"));
+     }
+ 
+     private Buyer FakeBuyer()
+     {
+-        return new Buyer(Guid.NewGuid().ToString(), "1");
++        return new Buyer(Guid.NewGuid().ToString(), "1", "5551234567", "buyer@example.com");
+     }
+ 
+     private Order FakeOrder()
+     {
+-        return new Order("1", "fakeName", new Address("street", "city", "state", "country", "zipcode"), "pm_test_123");
++        return new Order("1", "fakeName", new Address("street", "city", "state", "country", "zipcode"), "pm_test_123", "5551234567", "buyer@example.com");
+     }
+ 
+     private CreateOrderCommand FakeOrderRequestWithBuyer(Dictionary<string, object> args = null)
+@@ -73,6 +73,8 @@ public class NewOrderRequestHandlerTest
+             state: args != null && args.ContainsKey("state") ? (string)args["state"] : null,
+             country: args != null && args.ContainsKey("country") ? (string)args["country"] : null,
+             zipcode: args != null && args.ContainsKey("zipcode") ? (string)args["zipcode"] : null,
+-            paymentToken: args != null && args.ContainsKey("paymentToken") ? (string)args["paymentToken"] : "pm_test_123");
++            paymentToken: args != null && args.ContainsKey("paymentToken") ? (string)args["paymentToken"] : "pm_test_123",
++            buyerPhoneNumber: "5551234567",
++            buyerEmail: "buyer@example.com");
+     }
+ }
+diff --git a/tests/Ordering.UnitTests/Builders.cs b/tests/Ordering.UnitTests/Builders.cs
+index 6b59a64..3e802fc 100644
+--- a/tests/Ordering.UnitTests/Builders.cs
++++ b/tests/Ordering.UnitTests/Builders.cs
+@@ -20,7 +20,9 @@ public class OrderBuilder
+             "userId",
+             "fakeName",
+             address,
+-            paymentToken: "pm_test_123");
++            paymentToken: "pm_test_123",
++            buyerPhoneNumber: "5551234567",
++            buyerEmail: "buyer@example.com");
+     }
+ 
+     public OrderBuilder AddOne(
+diff --git a/tests/Ordering.UnitTests/Domain/BuyerAggregateTest.cs b/tests/Ordering.UnitTests/Domain/BuyerAggregateTest.cs
+index ed59e36..9c32626 100644
+--- a/tests/Ordering.UnitTests/Domain/BuyerAggregateTest.cs
++++ b/tests/Ordering.UnitTests/Domain/BuyerAggregateTest.cs
+@@ -14,7 +14,7 @@ public class BuyerAggregateTest
+         var name = "fakeUser";
+ 
+         //Act 
+-        var fakeBuyerItem = new Buyer(identity, name);
++        var fakeBuyerItem = new Buyer(identity, name, "5551234567", "buyer@example.com");
+ 
+         //Assert
+         Assert.IsNotNull(fakeBuyerItem);
+@@ -28,7 +28,7 @@ public class BuyerAggregateTest
+         var name = "fakeUser";
+ 
+         //Act - Assert
+-        Assert.ThrowsExactly<ArgumentNullException>(() => new Buyer(identity, name));
++        Assert.ThrowsExactly<ArgumentNullException>(() => new Buyer(identity, name, "5551234567", "buyer@example.com"));
+     }
+ 
+     [TestMethod]
+@@ -40,7 +40,7 @@ public class BuyerAggregateTest
+         var orderId = 1;
+         var name = "fakeUser";
+         var identity = new Guid().ToString();
+-        var fakeBuyerItem = new Buyer(identity, name);
++        var fakeBuyerItem = new Buyer(identity, name, "5551234567", "buyer@example.com");
+ 
+         //Act
+         var result = fakeBuyerItem.VerifyOrAddPaymentMethod(alias, paymentToken, orderId);
+@@ -100,7 +100,7 @@ public class BuyerAggregateTest
+         var name = "fakeUser";
+ 
+         //Act 
+-        var fakeBuyer = new Buyer(Guid.NewGuid().ToString(), name);
++        var fakeBuyer = new Buyer(Guid.NewGuid().ToString(), name, "5551234567", "buyer@example.com");
+         fakeBuyer.VerifyOrAddPaymentMethod(alias, paymentToken, orderId);
+ 
+         //Assert
+diff --git a/tests/Ordering.UnitTests/Domain/OrderAggregateTest.cs b/tests/Ordering.UnitTests/Domain/OrderAggregateTest.cs
+index 2397831..6c25f3d 100644
+--- a/tests/Ordering.UnitTests/Domain/OrderAggregateTest.cs
++++ b/tests/Ordering.UnitTests/Domain/OrderAggregateTest.cs
+@@ -118,7 +118,7 @@ public class OrderAggregateTest
+         var expectedResult = 1;
+ 
+         //Act 
+-        var fakeOrder = new Order("1", "fakeName", new Address(street, city, state, country, zipcode), paymentToken);
++        var fakeOrder = new Order("1", "fakeName", new Address(street, city, state, country, zipcode), paymentToken, "5551234567", "buyer@example.com");
+ 
+         //Assert
+         Assert.HasCount(expectedResult, fakeOrder.DomainEvents);
+@@ -137,8 +137,8 @@ public class OrderAggregateTest
+         var expectedResult = 2;
+ 
+         //Act 
+-        var fakeOrder = new Order("1", "fakeName", new Address(street, city, state, country, zipcode), paymentToken);
+-        fakeOrder.AddDomainEvent(new OrderStartedDomainEvent(fakeOrder, "fakeName", "1", paymentToken));
++        var fakeOrder = new Order("1", "fakeName", new Address(street, city, state, country, zipcode), paymentToken, "5551234567", "buyer@example.com");
++        fakeOrder.AddDomainEvent(new OrderStartedDomainEvent(fakeOrder, "fakeName", "1", paymentToken, "5551234567", "buyer@example.com"));
+         //Assert
+         Assert.HasCount(expectedResult, fakeOrder.DomainEvents);
+     }
+@@ -153,8 +153,8 @@ public class OrderAggregateTest
+         var country = "fakeCountry";
+         var zipcode = "FakeZipCode";
+         var paymentToken = "pm_test_123";
+-        var fakeOrder = new Order("1", "fakeName", new Address(street, city, state, country, zipcode), paymentToken);
+-        var @fakeEvent = new OrderStartedDomainEvent(fakeOrder, "1", "fakeName", paymentToken);
++        var fakeOrder = new Order("1", "fakeName", new Address(street, city, state, country, zipcode), paymentToken, "5551234567", "buyer@example.com");
++        var @fakeEvent = new OrderStartedDomainEvent(fakeOrder, "1", "fakeName", paymentToken, "5551234567", "buyer@example.com");
+         var expectedResult = 1;
+ 
+         //Act         
+@@ -163,4 +163,32 @@ public class OrderAggregateTest
+         //Assert
+         Assert.HasCount(expectedResult, fakeOrder.DomainEvents);
+     }
++
++    [TestMethod]
++    [DataRow("555123456")]
++    [DataRow("55512345678")]
++    [DataRow("555-123-456")]
++    [DataRow("")]
++    public void Create_order_fails_when_buyer_phone_number_is_not_10_digits(string phoneNumber)
++    {
++        //Arrange
++        var address = new AddressBuilder().Build();
++
++        //Act - Assert
++        Assert.ThrowsExactly<ArgumentException>(() => new Order("1", "fakeName", address, "pm_test_123", phoneNumber, "buyer@example.com"));
++    }
++
++    [TestMethod]
++    [DataRow("buyer")]
++    [DataRow("buyer@")]
++    [DataRow("Buyer <buyer@example.com>")]
++    [DataRow("")]
++    public void Create_order_fails_when_buyer_email_is_not_valid(string email)
++    {
++        //Arrange
++        var address = new AddressBuilder().Build();
++
++        //Act - Assert
++        Assert.ThrowsExactly<ArgumentException>(() => new Order("1", "fakeName", address, "pm_test_123", "5551234567", email));
++    }
+ }

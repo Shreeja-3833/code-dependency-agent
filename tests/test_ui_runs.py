@@ -80,8 +80,8 @@ def test_start_validates_input_before_running(body):
 
 @needs_codegraph
 def test_start_runs_approach_a_and_returns_the_saved_record(runs_dir):
-    def runner(request, k):
-        return rag_baseline.run(request, k=k, model=TestModel(), retriever=lambda q, n: [HIT])
+    def runner(request, k, case_id=None):
+        return rag_baseline.run(request, k=k, model=TestModel(), retriever=lambda q, n: [HIT], case_id=case_id)
 
     out = server.api_start({"request": "Rename OrderId", "k": 5}, runners={"rag": runner})
 
@@ -93,8 +93,9 @@ def test_start_runs_approach_a_and_returns_the_saved_record(runs_dir):
 
 @needs_codegraph
 def test_start_runs_approach_b_with_its_tool_budget(runs_dir):
-    def runner(request, max_tool_calls):
-        return agent.run(request, model=TestModel(), max_tool_calls=max_tool_calls, retriever=lambda q, n, repo: [HIT])
+    def runner(request, max_tool_calls, case_id=None):
+        return agent.run(request, model=TestModel(), max_tool_calls=max_tool_calls, retriever=lambda q, n, repo: [HIT],
+                         case_id=case_id)
 
     out = server.api_start({"request": "Rename OrderId", "approach": "agent", "max_tool_calls": 3},
                            runners={"agent": runner})
